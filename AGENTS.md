@@ -165,7 +165,7 @@ MANIFEST.in                 # sdist file inclusion rules
 .github/
   dependabot.yml            # Weekly uv + github-actions update config (grouped)
   workflows/
-    ci.yml                  # Runs checks on every push and pull request to main
+    ci.yml                  # Runs checks on pushes and PRs to main and release/**
     auto-release.yml        # Creates a release on version bump; publishes to PyPI and GHCR
     release.yml             # Builds + pushes multi-arch Docker image to GHCR
 SECURITY.md                 # Vulnerability disclosure policy and API key guidance
