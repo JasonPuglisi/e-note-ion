@@ -1,6 +1,6 @@
 [project]
 name = "e-note-ion"
-version = "2.2.0"
+version = "2.2.1"
 description = "Automation for Vestaboard displays — with emotion"
 keywords = ["vestaboard", "note", "flagship", "automation", "schedule", "scheduling"]
 authors = [
@@ -23,11 +23,11 @@ classifiers = [
     "Topic :: Utilities",
 ]
 dependencies = [
-    "apscheduler>=3.11.2",
+    "apscheduler>=3.11.3",
     "argon2-cffi>=25.1.0",
-    "caldav>=3.2.1",
-    "icalendar>=7.1.2",
-    "Pillow>=12.3.0",
+    "caldav>=3.7.0",
+    "icalendar>=7.3.2",
+    "Pillow>=13.0.0",
     "recurring-ical-events>=3.8.2",
     "requests>=2.34.2",
 ]
@@ -59,12 +59,12 @@ include = ["integrations*"]
 [dependency-groups]
 dev = [
     "bandit>=1.9.4",
-    "pip-audit>=2.10.0",
-    "pre-commit>=4.6.0",
-    "pyright>=1.1.410",
-    "pytest>=9.0.3",
+    "pip-audit>=2.10.1",
+    "pre-commit>=4.7.0",
+    "pyright>=1.1.414",
+    "pytest>=9.2.0",
     "pytest-cov>=7.1.0",
-    "ruff>=0.15.16",
+    "ruff>=0.17.6",
 ]
 
 [tool.bandit]
@@ -99,7 +99,7 @@ select = ["E", "F", "I"]  # pycodestyle errors, pyflakes, isort
 [tool.coverage.run]
 # Measure coverage on the project source — integrations + root-level modules.
 # Tests themselves are excluded; .venv is excluded by default.
-source = ["integrations", "scheduler", "config", "health", "public", "quiet", "exceptions"]
+source = ["integrations", "scheduler", "config", "health", "healthalert", "homebridge", "public", "quiet", "exceptions"]
 
 [tool.coverage.report]
 # Report-only — no fail_under threshold yet. Establish a baseline first; add

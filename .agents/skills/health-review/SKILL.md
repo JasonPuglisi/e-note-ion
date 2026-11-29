@@ -4,7 +4,7 @@ description: Run the periodic project health audit for e-note-ion. Comprehensive
 license: MIT
 compatibility: Requires uv, git, the gh CLI authenticated against JasonPuglisi/e-note-ion, and network access.
 metadata:
-  last-verified: "2026-09-06"
+  last-verified: "2026-11-29"
   health: healthy
 ---
 
@@ -26,6 +26,12 @@ Comprehensive, repeatable audit of project health across code, tests, dependenci
 1. **Run quick local checks first** (cheap, no agents needed):
    - `uv run pip-audit` — flag any open CVEs
    - `gh run list --workflow CI --branch main --limit 8` — confirm recent runs green
+   - `gh pr list --author app/dependabot --json number,title,createdAt` — any Dependabot PR open
+     more than a week is a finding, not background noise. Check *why* it's red. In Oct–Nov 2026 seven
+     deadlocked: each fixed one CVE while CI's `pip-audit` failed it on the others, so none could ever
+     merge and the shipped image sat on critical Pillow/certifi CVEs for five weeks. One
+     `uv lock --upgrade` PR clears the lot; `dependabot.yml` now groups security updates to prevent it.
+     Repeat for both sibling repos (`-R JasonPuglisi/<repo>`).
    - `gh api repos/JasonPuglisi/e-note-ion/code-scanning/alerts ...` and `.../dependabot/alerts` — open alerts
    - `gh issue list --state open --json number,labels,milestone | jq` — count untriaged issues
    - `gh api repos/JasonPuglisi/e-note-ion/rulesets/13082160 --jq '.rules[] | select(.type=="required_status_checks") | .parameters.required_status_checks[].context'` — check ruleset

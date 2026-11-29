@@ -198,7 +198,8 @@ api_key = "your-discogs-personal-access-token"
 # [message.friends.alice]
 # color = "R"          # R O Y G B V W K H (H = heart ❤️)
 #
-# (The corresponding [webhook.credentials.alice] entry is written to [webhook] below.)
+# (The corresponding [webhook.credentials.message.friend.alice] entry is written
+# to [webhook] below.)
 #
 # To override hold/timeout/priority for the notification template:
 # [message.schedules.notification]

@@ -576,7 +576,10 @@ def start_periodic_log() -> None:
 
   def _tick() -> None:
     global _log_timer
-    _log_summary()
+    try:
+      _log_summary()
+    except Exception:  # noqa: BLE001 — a summary failure must never kill the timer
+      logger.exception('Health summary log failed')
     _log_timer = threading.Timer(_LOG_INTERVAL, _tick)
     _log_timer.daemon = True
     _log_timer.start()

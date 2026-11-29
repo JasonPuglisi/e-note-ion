@@ -31,6 +31,14 @@ def test_fetch_with_retry_success_first_attempt() -> None:
   mock_req.assert_called_once_with('GET', 'https://example.com', timeout=5)
 
 
+def test_fetch_with_retry_applies_default_timeout() -> None:
+  """Omitting timeout= still yields a bounded request."""
+  resp = _mock_response(200)
+  with patch('integrations.http.requests.request', return_value=resp) as mock_req:
+    fetch_with_retry('GET', 'https://example.com')
+  assert mock_req.call_args.kwargs['timeout'] == 10
+
+
 def test_fetch_with_retry_retries_on_503_then_succeeds() -> None:
   fail = _mock_response(503, 'Service Unavailable')
   ok = _mock_response(200)

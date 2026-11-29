@@ -18,6 +18,14 @@ updates:
     groups:
       all:
         patterns: ["*"]
+      # Security updates are not covered by the version-update group above:
+      # without this, Dependabot opens one PR per vulnerable package. CI's
+      # pip-audit step then fails each of them on the *other* packages' CVEs,
+      # so none can ever go green (Oct-Nov 2026: seven PRs deadlocked this
+      # way). One grouped PR fixes every open advisory at once.
+      security:
+        applies-to: security-updates
+        patterns: ["*"]
 
   - package-ecosystem: github-actions
     directory: /

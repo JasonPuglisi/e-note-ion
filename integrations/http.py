@@ -106,6 +106,11 @@ def raise_for_credentials(response: requests.Response, integration: str) -> None
     )
 
 
+# Fallback for callers that omit timeout=. Every current caller passes its own;
+# this keeps the helper safe by construction rather than by convention.
+_DEFAULT_TIMEOUT = 10
+
+
 def fetch_with_retry(
   method: str,
   url: str,
@@ -130,8 +135,11 @@ def fetch_with_retry(
               (0s before attempt 0, 1s before attempt 1, 2s before attempt 2).
     retry_on: Extra status codes to treat as retryable (e.g. YouTube RSS uses
               404 as a rate-limit signal).
-    **kwargs: Passed through to requests.request (e.g. params, headers, timeout).
+    **kwargs: Passed through to requests.request (e.g. params, headers,
+              timeout). timeout defaults to _DEFAULT_TIMEOUT when omitted,
+              so no caller can issue an unbounded request.
   """
+  kwargs.setdefault('timeout', _DEFAULT_TIMEOUT)
   last_exc: Exception | None = None
 
   for attempt in range(retries):

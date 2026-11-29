@@ -407,6 +407,34 @@ def test_log_summary(caplog: pytest.LogCaptureFixture) -> None:
   assert 'bart' in caplog.text
 
 
+def test_periodic_log_tick_survives_summary_failure(caplog: pytest.LogCaptureFixture) -> None:
+  """A raising _log_summary() is logged and the timer chain is re-armed."""
+  timers: list[threading.Timer] = []
+
+  class _FakeTimer:
+    def __init__(self, interval: float, fn: object) -> None:
+      self.fn = fn
+      self.daemon = False
+      timers.append(self)  # type: ignore[arg-type]
+
+    def start(self) -> None:
+      pass
+
+    def cancel(self) -> None:
+      pass
+
+  with (
+    patch('health._log_timer', None),
+    patch('health.threading.Timer', _FakeTimer),
+    patch('health._log_summary', side_effect=RuntimeError('boom')),
+    caplog.at_level('ERROR', logger='health'),
+  ):
+    _mod.start_periodic_log()
+    timers[0].fn()  # type: ignore[attr-defined]
+  assert 'Health summary log failed' in caplog.text
+  assert len(timers) == 2  # re-armed despite the failure
+
+
 # ---------------------------------------------------------------------------
 # Persistence — file I/O
 # ---------------------------------------------------------------------------
