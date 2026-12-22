@@ -107,7 +107,10 @@ Ruff and Pyright enforce most of the style. What they don't:
   an ID it doesn't recognize turns off every rule on that line. Use Bandit's ID (`B311`), not Ruff's (`S311`).
 - **Runtime state modules** (`public.py`, `quiet.py`) expose `set_<name>(bool)` and `is_<name>()`, saved under
   `[scheduler]` in `config.toml`. New ones do the same.
-- Actions are pinned to full commit SHAs with a version comment, which Dependabot updates.
+- Actions are pinned to full commit SHAs with a version comment.
+- Dependabot's patch and minor updates merge themselves once a month, and security fixes right away. Those merges don't
+  release: they ship with the next version. A security fix also opens an issue asking for one. New major versions are
+  taken by hand during maintenance.
 
 ## Where things are
 
