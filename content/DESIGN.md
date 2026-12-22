@@ -1,45 +1,25 @@
 # Display Design System
 
-Guidelines for all e-note-ion content — contrib integrations, community
-templates, and personal content alike.
+Layout, color and wording for everything on the board: bundled integrations,
+shared templates and personal content. The JSON format, schedule and priorities
+are in [README.md](README.md).
 
-The **Note** (3 rows × 15 cols) is the primary target. Design for it
-first. The **Flagship** (6 rows × 22 cols) is supported and gets extra
-layout guidance where relevant, but every template should work
-beautifully on the Note.
-
-This document is a living reference. Claude follows these guidelines
-when writing or reviewing any content JSON, integration output, or
-format strings.
-
----
+Design for the **Note** (3 rows × 15 columns) first. The **Flagship** (6 rows ×
+22 columns) is supported too, but every template has to work on the Note.
 
 ## Spirit
 
-e-note-ion is a display with emotion — playful, warm, and a little bit
-musical. The board shows up in people's spaces: kitchens, desks, walls.
-It should feel like a good friend giving you a heads-up, not a system
-status page.
+e-note-ion is a display with emotion: playful, warm, and a little bit musical. It
+lives in people's kitchens, desks and walls. It should feel like a good friend
+giving you a heads-up, not a system status page.
 
-That said: the board is small and the flaps are physical. Clarity always
-wins over cleverness. The goal is terse *and* warm, not terse *instead of*
-warm.
+The board is small and the flaps are physical, so clarity wins over cleverness.
+Aim for terse *and* warm.
 
----
-
-## The one rule
-
-**Every character should earn its place.**
-
-The board is small. Whitespace is intentional. Clutter is a failure mode.
-When in doubt, cut — but keep the feeling.
-
----
+**Every character should earn its place.** When in doubt, cut, but keep the
+feeling.
 
 ## Character set
-
-The Vestaboard supports a fixed set of characters. Content must stay
-within this set — unknown characters encode as blank.
 
 **Letters:** A–Z (uppercase only)
 
@@ -48,72 +28,52 @@ within this set — unknown characters encode as blank.
 **Punctuation:** `! @ # $ ( ) - + & = ; : ' " % , . / ?`
 
 **Special:**
-- `❤` (code 62) — renders as a red heart on the Note, a degree sign
-  (`°`) on the Flagship. Use `❤️` or `°` interchangeably in format
-  strings; both encode to the same slot.
-- Color squares — `[R]` `[O]` `[Y]` `[G]` `[B]` `[V]` `[W]` `[K]`
-  (see Color section)
 
-**Not available:** accented characters, em dash, middle dot, curly
-quotes, arrows, or any Unicode outside the above list.
+- `❤` or `°` (code 62): the same flap, which is a red heart on the Note and a
+  degree sign on the Flagship. Either works in a format string.
+- Color squares: `[R]` `[O]` `[Y]` `[G]` `[B]` `[V]` `[W]` `[K]`. See
+  [Color](#color).
 
----
+Accents, curly quotes and long dashes are converted to plain ones. Anything else,
+such as a middle dot, arrow or emoji, is removed. See
+[Text handling](README.md#text-handling).
 
 ## Layout
 
-### Row structure
-
-Most templates follow a two-zone structure:
+### Rows
 
 ```
-Row 1        → header: source/context identifier
-Rows 2–3     → data: the actual content  (Note)
-Rows 2–5     → data: the actual content  (Flagship)
+Row 1        → header: what this is
+Rows 2–3     → data (Note)
+Rows 2–6     → data (Flagship)
 ```
 
-The header tells the user *what* they're looking at. Data rows tell them
-*the thing itself*.
+- **Note:** one header and two data rows. If you want a third, trim the content
+  instead.
+- **Flagship:** up to five data rows. Use them for useful detail, and leave the
+  rest blank. Blank space is better than filler.
 
-**Note (3 rows):** One header + two data rows is the standard. This is
-the design target — get it right here first. Avoid squeezing a third
-data row; it usually means the content needs trimming, not expansion.
+### Header
 
-**Flagship (6 rows):** One header + up to five data rows. Use the extra
-rows for genuinely useful detail. A template with three data rows and
-two blank rows is fine — blank space is better than filler.
-
-### Header conventions
-
-- Lead with a color square that identifies the source or integration
-  brand (see Color below), followed by a short all-caps label
-- Keep it to one row; never wrap the header
-- Name the *mode or source*, not the data: `[V] NOW PLAYING` ✓ — not
-  `[V] TRAKT NOW PLAYING` ✗
-- When the source is obvious from context (e.g. a standalone clock), the
-  color square can be omitted — but a header row still grounds the layout
+- Start with a color square for the source or brand, then a short label.
+- Keep it to one row. Never let it wrap.
+- Name the mode or source, not both: `[V] NOW PLAYING`, not
+  `[V] TRAKT NOW PLAYING`.
+- Leave out the square when the source is obvious, such as a clock. Keep the
+  header.
 
 ### Alignment
 
-- Left-align all text — the board's natural reading direction
-- Right-align numbers only when they form a column (e.g. departure times
-  stacked vertically)
-- Do not pad lines with trailing spaces to fill width
+Left-align everything. Repeated spaces collapse and spaces at the ends are
+removed, so you can't line up columns or pad rows with them.
 
-### Spacing
-
-- Blank rows are intentional — use them to breathe on the Flagship
-- Do not add blank rows just to fill space; the board should feel
-  considered, not half-empty
-
----
+If numbers need to line up, an integration can zero-pad them, as
+[BART](contrib/bart.md) does with minutes.
 
 ## Color
 
-Color squares (`[R]` `[O]` `[Y]` `[G]` `[B]` `[V]` `[W]` `[K]`) render
-as a single filled square on the physical display. They're one of the most
-expressive tools available — use them with intention.
-
-### Semantic palette
+A color square fills one tile. Give each one a meaning, and never use one as
+decoration.
 
 | Tag | Color | Meaning |
 |-----|-------|---------|
@@ -124,47 +84,27 @@ expressive tools available — use them with intention.
 | `[B]` | Blue | Informational, calm status |
 | `[V]` | Violet | Expressive, creative, entertainment |
 | `[W]` | White | Neutral, de-emphasized, structural |
-| `[K]` | Black | Avoid — blends with the board background |
+| `[K]` | Black | Avoid as a signal: it disappears on a black board. Fine as the background of a picture. |
 
-There is no universal default header color. Each integration should use
-the color that fits its brand or data. If no color naturally fits, omit
-the color square rather than defaulting to one arbitrarily.
+- **There's no default header color.** Use the one that fits the brand or data. If
+  none does, leave out the square.
+- **When the color is the data,** such as a transit line or a status, it can break
+  from this table. Document the mapping in the integration's `.md`.
+- **One square per row** is almost always enough. Each takes a column: two leave
+  13 for text on a Note.
 
-**Data-driven color** (where the color *is* the data, e.g. a line color
-or status indicator) may diverge from the semantic palette. That's fine;
-document the mapping in the integration's sidecar `.md`.
+## Wording
 
-### Restraint
+The board is ALL CAPS. Its voice is punchy, direct, and a little theatrical.
 
-- One color square per row is almost always enough
-- Do not use color purely decoratively — every square should carry meaning
-- Color squares count as characters: on a 15-column board, two squares
-  leave only 13 for text — use them carefully
-
----
-
-## Typography and wording
-
-The board is ALL CAPS — lean into it. It has a voice: punchy, direct,
-a little theatrical. Work with that, not against it.
-
-### Tone
-
-**Playful but not precious.** The display is expressive — that's the whole
-point. Short wordplay, clean rhythm, a sense of occasion are all welcome.
-Don't chase cleverness at the cost of clarity.
-
-**Warm, not clinical.** Prefer phrasing that sounds like something a
-person might say over something a system would print. `NOW PLAYING` feels
-alive. `PLAYBACK STATUS: ACTIVE` does not.
-
-**Terse, not cold.** Cut every word that doesn't earn its place, but don't
-sand off the personality in the process. `GOOD MORNING` is two words and
-zero wasted space.
-
-**Musical resonance.** When there's a natural fit — show titles, time
-references, transitions — a light musical touch suits the project's DNA.
-Don't force it, but notice when it's there.
+- **Playful, not precious.** Wordplay, rhythm and a sense of occasion are welcome,
+  as long as the meaning is clear.
+- **Warm, not clinical.** Write what a person might say: `NOW PLAYING`, not
+  `PLAYBACK STATUS: ACTIVE`.
+- **Terse, not cold.** Cut every word that isn't needed, but keep the personality.
+  `GOOD MORNING` has zero wasted space.
+- **A little musical.** When a show title, a time or a transition offers a light
+  musical touch, take it. Don't force it.
 
 ### Abbreviations
 
@@ -173,71 +113,55 @@ Abbreviate when the meaning survives:
 | Instead of | Use |
 |---|---|
 | `SEASON 1 EPISODE 3` | `S1E3` |
-| `8:30` (unambiguous context) | `8:30` |
 | `MONDAY` | `MON` (when space is tight) |
 | `TOMORROW` | `TMR` (when space is tight) |
 | `MINUTES` | `MIN` |
 
-Do not over-abbreviate: `DPRT` for `DEPARTS` saves two characters and
-costs comprehension. Prefer dropping the word entirely over mangling it.
+Drop a word rather than mangle it: `DPRT` for `DEPARTS` saves three characters and
+isn't clear.
 
-Strip leading articles from titles: `THE BEAR` → `BEAR`, `A QUIET PLACE`
-→ `QUIET PLACE`. The article rarely adds meaning in this context.
+Drop `THE`, `A` or `AN` from the start of a title when it doesn't fit: `THE BEAR`
+→ `BEAR`.
 
-### Time formatting
+### Times, numbers and units
 
-Use 24-hour time throughout: `08:30`, `14:30`, `00:00`. Always zero-pad
-both the hour and minute. No AM/PM suffix. The colon (`:`) is available
-in the character set.
-
-### Numbers and units
-
-- Strip leading zeroes from all numeric content — `3 TRAINS`, `S1E3`,
-  `5MI` — **except times**, which are always zero-padded (see above)
-- Omit units when they're unambiguous in context
-- Temperatures: `72°` — the `°` character is available on the Flagship
-  (code 62); on the Note, code 62 renders as `❤`, so prefer `72F` /
-  `72C` there
-- Distances: `1.2MI` or `1.2KM`
-- Counts: plain numerals (`3 TRAINS`, not `THREE TRAINS`)
+- **Times:** 24-hour and zero-padded, with no AM or PM: `08:30`, `14:30`, `00:00`.
+- **Other numbers:** numerals with no leading zeroes: `3 TRAINS`, `S1E3`.
+- **Units:** leave them out when they're obvious. Distances are `1.2MI` or
+  `1.2KM`.
+- **Temperatures:** `72F` or `72C` on the Note, where `°` shows as a heart. `72°`
+  works on the Flagship.
 
 ### Punctuation
 
-- No terminal periods — statements end by ending
-- Use `/` as a separator when two pieces of data share a row:
-  `S1E3 / MON 14:30` — note time is zero-padded, episode ref is not
-- Avoid commas — they read as hesitation
-- Avoid the em dash — it's not in the character set; use `-` or `/`
+- No periods at the end.
+- Use `/` between two pieces of data on a row: `S1E3 / MON 14:30`.
+- Avoid commas and long dashes. Use `/` or `-`.
 
 ### Truncation
 
-Use the `truncation` field to control overflow:
+Choose what happens to text that's too long.
+[Wrapping and truncation](README.md#wrapping-and-truncation) explains each mode.
 
-| Mode | Use when |
+| Mode | Use it for |
 |---|---|
-| `ellipsis` | Live API data — fills to the column limit, then appends `...` so the user knows content was cut |
-| `wrap_ellipsis` | Multi-line live data — word-wraps across available rows, then appends `...` if text still overflows |
-| `word` | Hand-written static content with natural word boundaries |
-| `hard` | Output is pre-fitted and overflow is impossible or intentional |
-
-Default to `ellipsis` for all integration templates that pull live text
-(show names, station names, external strings).
-
----
+| `ellipsis` | Live text, such as show or station names. The usual choice for an integration. |
+| `wrap_ellipsis` | Live text that should fill several rows, such as a message |
+| `word` | Text you wrote by hand |
+| `hard` | Output that already fits |
 
 ## Quick checklist
 
-Before shipping a new template or integration:
+Before shipping a template or integration:
 
-- [ ] Designed for Note (3×15) first?
-- [ ] Header row present with a color square (if the integration has a
-  natural brand color) + short mode label?
-- [ ] Color squares carry meaning, not decoration?
-- [ ] Tone is warm and direct — not clinical, not trying too hard?
-- [ ] No leading articles in titles (`A`, `AN`, `THE`)?
-- [ ] Times in 24-hour zero-padded format (`14:30`, `08:30`, `00:00`)?
-- [ ] Other numeric content has no leading zeroes (`S1E3`, not `S01E03`)?
-- [ ] All characters within the supported set?
-- [ ] `truncation: ellipsis` for all live-data strings?
-- [ ] Priority and timeout paired correctly for content urgency?
-- [ ] Sidecar `.md` documents any data-driven color mapping?
+- [ ] Designed for the Note (3×15) first?
+- [ ] Header row with a short label, and a color square if one fits the brand?
+- [ ] Every color square means something?
+- [ ] Warm and direct, not clinical or trying too hard?
+- [ ] Leading `A`, `AN` or `THE` dropped from titles that don't fit?
+- [ ] Times are 24-hour and zero-padded (`08:30`)?
+- [ ] Other numbers have no leading zeroes (`S1E3`, not `S01E03`)?
+- [ ] Only characters the board has?
+- [ ] `truncation` is `ellipsis` or `wrap_ellipsis` for live text?
+- [ ] Priority and timeout fit how urgent it is?
+- [ ] The `.md` guide documents any color that comes from the data?

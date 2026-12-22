@@ -1,85 +1,96 @@
 # e-note-ion configuration
-# Copy this file to config.toml and fill in your values.
-# config.toml is git-ignored — never commit it.
+#
+# Copy this file to config.toml, fill in [vestaboard] and the integrations you
+# want, and list those under content_enabled. The other sections can stay as they
+# are or be deleted. Restart the app after a change.
+#
+# config.toml holds your secrets. It's git-ignored: never commit it.
 
 [scheduler]
-# Optional: IANA timezone name for date/time display in all integrations.
-# Defaults to the system local timezone (TZ env var). Set this if you want
-# to display times in a specific timezone regardless of the host's TZ setting.
+# IANA timezone for schedules and displayed times. Default: the system timezone,
+# which is UTC in Docker unless you set TZ.
 # timezone = "America/Los_Angeles"
 
-# Logging level: "DEBUG", "INFO" (default), "WARNING", "ERROR", "CRITICAL".
-# Set to "DEBUG" to see per-integration cache hits, retry attempts, and
-# detailed state transitions.
-# log_level = "DEBUG"
-
-# Display model: "note" (3×15, default) or "flagship" (6×22)
+# Display model: "note" (3×15, default) or "flagship" (6×22).
 # model = "flagship"
 
-# Public mode: skip templates marked private = true. Useful when the display
-# is in a shared or guest-visible space.
-# public = true
-
-# Quiet mode: render content to virtual state instead of sending to the board.
-# Written by the scheduler webhook — can also be set manually before startup.
-# quiet = true
-
-# Content filter. When absent, all user content loads and no contrib content
-# loads. When set, the filter applies to both user and contrib directories:
-#   ["*"]              — all user + all contrib
-#   ["calendar", "weather"]  — only these stems from either directory
-#   ["my_quotes"]      — only my_quotes.json from content/user/
+# Which content files run on a schedule, by name without .json:
+#   absent                   — all of content/user/, none of content/contrib/
+#   ["*"]                    — everything in both
+#   ["calendar", "weather"]  — only these, from either folder
+#   []                       — nothing
+# Webhooks work whatever this says.
 # content_enabled = ["*"]
 
-# Global minimum hold (seconds). Every message is guaranteed to display for at
-# least this long before a queued high-priority message (priority >= 8) can
-# interrupt it. Set to 0 to disable the floor (not recommended for physical
-# displays — flaps need time to settle). Default: 60.
+# Public mode: hide templates marked private, for when guests can see the board.
+# Also written by the scheduler webhook.
+# public = true
+
+# Quiet mode: stop updating the board, and keep the latest message ready for when
+# it wakes. Also written by the scheduler webhook.
+# quiet = true
+
+# Seconds every message stays up before a queued one with priority 8 or higher
+# can replace it. 0 turns this off, which isn't recommended on a real board: the
+# flaps need time to settle. Default: 60.
 # min_hold = 60
 
-# ── Calendar-driven gating (optional) ──────────────────────────────────────────
-# Let calendar events open or close template gates. When the gate is closed for
-# a template, its cron continues to fire but the enqueue is silently dropped
-# until the gate reopens. Reuses the calendars configured under [calendar]
-# (both ICS and CalDAV) — no extra calendar setup.
+# "DEBUG", "INFO" (default), "WARNING", "ERROR" or "CRITICAL". DEBUG adds cache
+# hits, retries and state changes.
+# log_level = "DEBUG"
+
+# ── Calendar gates (optional) ──────────────────────────────────────────────────
+# Let calendar events turn templates on and off. This uses the calendars under
+# [calendar], both ICS and CalDAV. While a template is off, its schedule still
+# fires but nothing is queued. Webhooks and refreshes aren't affected.
 #
-# In the event description, write keywords (one per line, case-insensitive):
-#   vestaboard:bart                — open all templates in bart.json
-#   vestaboard:bart.departures     — open just bart.departures
-#   vestaboard:!discogs            — close all templates in discogs.json
-#   vestaboard:!youtube.live       — close just youtube.live
+# Put keywords in an event's description, one per line. Case doesn't matter in
+# "vestaboard:", but write the names in lowercase, as in the file. They apply
+# while the event is on, or all day for an all-day event. An event with no end or
+# duration does nothing.
+#   vestaboard:bart                — turn on everything in bart.json
+#   vestaboard:bart.departures     — turn on just bart.departures
+#   vestaboard:!discogs            — turn off everything in discogs.json
+#   vestaboard:!youtube.live       — turn off just youtube.live
 #
-# Use cases:
-#   - "Show BART only on commute days" — list bart.departures in
-#     gated_templates, then mark commute days on a calendar event with
-#     "vestaboard:bart.departures" in the description.
-#   - "Suppress vinyl spin during focus blocks" — drop a focus event with
-#     "vestaboard:!discogs.morning_spin" in the description.
+# If two events disagree about the same name, off wins. A template's full name
+# beats its file name. Changes can take up to 30 minutes to arrive from an ICS
+# feed.
 #
-# Conflict resolution: deny wins. Specific template_id overrides win over
-# stem-level. Webhook and refresh enqueues are not gated — only cron firings.
+# Examples:
+#   - Show BART only on commute days: list bart.departures in gated_templates, and
+#     put "vestaboard:bart.departures" on your commute days.
+#   - No vinyl pick while you focus: put "vestaboard:!discogs.morning_spin" on the
+#     focus event. This needs the section below, even if it's empty.
 #
 # [scheduler.calendar_schedule]
-# # File stems or fully-qualified template ids that are closed by default.
-# # Unlisted templates remain open by default and can only be closed via a
-# # vestaboard:!name event.
+# # Files or templates that are off until an event turns them on. Anything not
+# # listed is on until an event turns it off.
 # gated_templates = ["bart.departures"]
 
 # ── Schedule overrides ─────────────────────────────────────────────────────────
-# Override schedule fields or visibility for any named template without editing
-# JSON. Section name: [<integration>.schedules.<template-name>]. All fields are
-# optional; unspecified fields use the template's JSON default.
+# Change when or how a template shows without editing its JSON. The section is
+# [<file>.schedules.<template>], using the content file's name: birthdays.json is
+# [birthdays.schedules.today], even though it uses the calendar integration. Every
+# field is optional.
 #
-# Common fields (apply to every integration):
-#   cron = "..."       — change when the template fires
-#   hold = 300         — seconds to display before advancing
-#   timeout = 1800     — seconds before discarding if not yet shown
-#   priority = 5       — 0–10; higher number runs first
-#   disabled = true    — skip this template entirely (overrides all other fields)
-#   private = true     — hide in public mode (overrides the template's private field)
+#   cron = "..."           — when it runs. Use day names (mon-fri): numbers start
+#                            at 0 = Monday, unlike normal cron
+#   hold = 300             — seconds to stay on the board
+#   timeout = 1800         — seconds it can wait for its turn before it's dropped
+#   priority = 5           — 0–10, higher goes first
+#   refresh_interval = 60  — seconds between updates while it's up (30 or more, and
+#                            only for templates that use an integration)
+#   disabled = true        — turn the template off
+#   private = true         — hide it in public mode, or false to show it
+#
+# Webhook templates (plex, message, notion) only use hold, timeout, priority and
+# private. The commented examples below show each template's defaults.
 
 [vestaboard]
-# Read/Write API key from https://store.vestaboard.com/pages/read-write-api
+# API token with Read and Write access. Create one in the API tab at
+# https://web.vestaboard.com, or in the mobile app under Settings > Advanced
+# Settings.
 api_key = "your-vestaboard-read-write-api-key"
 
 [bart]
@@ -97,11 +108,11 @@ line1_dest = "DALY"
 # line2_dest = "BERY"
 
 # [bart.schedules.departures]
-# cron = "*/5 7-9 * * 1-5"
+# cron = "*/5 7-8 * * mon-fri"
 # hold = 290
 # timeout = 60
 # priority = 8
-# refresh_interval = 60  # re-fetch departure times every 60s during the hold (min 30)
+# refresh_interval = 60
 
 [calendar]
 # Fetch today's events from ICS feeds and/or a private iCloud account.
@@ -192,24 +203,20 @@ api_key = "your-discogs-personal-access-token"
 # Friends are registered using the admin iOS Shortcut (see content/contrib/message.md).
 # Each friend gets a unique 3-word passphrase that identifies them automatically.
 #
-# Friend display metadata and credential hashes are written here automatically
-# by the registration action. Example (do not edit manually):
+# Registering a friend writes this here, and their credential under [webhook]
+# below. Don't edit either by hand:
 #
 # [message.friends.alice]
 # color = "R"          # R O Y G B V W K H (H = heart ❤️)
 #
-# (The corresponding [webhook.credentials.message.friend.alice] entry is written
-# to [webhook] below.)
-#
-# To override hold/timeout/priority for the notification template:
 # [message.schedules.notification]
-# hold = 60
-# timeout = 60
+# hold = 120
+# timeout = 600
 # priority = 8
 
 [parcel]
 # Parcel package tracking — shows the soonest active delivery.
-# Requires Parcel Premium ($4.99/year). Generate a key at web.parcelapp.net.
+# Requires Parcel Premium. Generate a key at https://web.parcelapp.net.
 api_key = "your-parcel-api-key"
 
 # [parcel.schedules.deliveries]
@@ -238,8 +245,9 @@ password = "your-webui-password"
 
 [plex]
 # No settings are required. The play/pause/stop debounce window is hardcoded at
-# 3 seconds. To override hold/timeout/priority for the now_playing or paused
-# templates, add [plex.schedules.now_playing] or [plex.schedules.paused].
+# 3 seconds. To override hold, timeout, priority or private, add
+# [plex.schedules.now_playing], [plex.schedules.paused] or
+# [plex.schedules.stopped].
 
 [ynab]
 # Net worth tracker — sums all account balances from your YNAB budget.
@@ -258,8 +266,7 @@ api_key = "your-ynab-personal-access-token"
 
 [uptimerobot]
 # Service outage alerts — polls every 5 minutes, displays only during outages.
-# Free plan supports up to 50 monitors at 10 req/min.
-# Get your API key from https://dashboard.uptimerobot.com/integrations
+# Works on the free plan. Get your main API key from https://dashboard.uptimerobot.com/integrations
 api_key = "your-uptimerobot-api-key"
 
 # [uptimerobot.schedules.status]
@@ -267,7 +274,7 @@ api_key = "your-uptimerobot-api-key"
 # hold = 300
 # timeout = 120
 # priority = 8
-# refresh_interval = 60  # update elapsed downtime every 60s during hold (min 30)
+# refresh_interval = 60
 
 [unraid]
 # Unraid server status — array capacity and uptime. Requires Unraid 7.2+ and
@@ -301,16 +308,14 @@ api_key = "your-unraid-api-key"
 # Shared Google OAuth credentials — used by all Google API integrations (YouTube, etc.).
 # Create a Google Cloud project, enable the APIs you need, then create an OAuth 2.0
 # client ID of type "TVs and Limited Input devices" in the Credentials page.
-# For personal use, the app can stay in "Testing" mode (no verification needed).
+# Set its publishing status to "In production". In "Testing", Google ends the
+# sign-in after 7 days. You may see an unverified app warning when you approve it.
 client_id = "your-google-oauth-client-id"
 client_secret = "your-google-oauth-client-secret"
 
-# OAuth state lives in its own subsection, written by the auth flow — do not
-# edit it manually. Start the container, check logs for auth instructions, then
-# approve in a browser. The section is created for you on first auth.
-#
-# Keep this LAST in the section: everything after a [google.auth] header belongs
-# to the subsection, so a plain [google] key placed below it would silently move.
+# The app writes this when you sign in: start it, and follow the instructions in
+# the log. Don't edit it by hand, and keep it after your own [google] keys. Anything
+# below a [google.auth] header belongs to that section.
 # [google.auth]
 # access_token = "..."
 # refresh_token = "..."
@@ -323,7 +328,7 @@ client_secret = "your-google-oauth-client-secret"
 # priority = 4
 
 [trakt]
-# OAuth credentials — create an application at https://trakt.tv/oauth/applications/new
+# OAuth credentials — create an application at https://developer.trakt.tv/apps
 # Set Redirect URI to: urn:ietf:wg:oauth:2.0:oob
 client_id = "your-trakt-client-id"
 client_secret = "your-trakt-client-secret"
@@ -331,12 +336,9 @@ client_secret = "your-trakt-client-secret"
 # Optional: number of days ahead to show in the calendar (default 7, max 33)
 # calendar_days = 7
 
-# OAuth state lives in its own subsection, written by the auth flow — do not
-# edit it manually. Start the container, check logs for auth instructions, then
-# approve in a browser. The section is created for you on first auth.
-#
-# Keep this LAST in the section: everything after a [trakt.auth] header belongs
-# to the subsection, so a plain [trakt] key placed below it would silently move.
+# The app writes this when you sign in: start it, and follow the instructions in
+# the log. Don't edit it by hand, and keep it after your own [trakt] keys. Anything
+# below a [trakt.auth] header belongs to that section.
 # [trakt.auth]
 # access_token = "..."
 # refresh_token = "..."
@@ -357,53 +359,35 @@ city = "San Francisco"
 # priority = 5
 
 [webhook]
-# Optional: enable the HTTP webhook listener so external systems (Plex,
-# iOS Shortcuts, etc.) can push display messages to the board in real time.
-# Remove the comment from this entire section to activate the listener.
+# The webhook listener, for Plex, Notion, friends' messages, quiet and public
+# mode, GET /health and GET /state. It runs whenever this section exists. To turn
+# it off, delete the [webhook] line above and any [webhook.credentials] sections.
 #
-# ⚠  Security: external webhook senders (outside your LAN) require TLS.
-# Recommended: use Cloudflare Tunnel — no domain or cert management needed.
+# ⚠  It speaks plain HTTP. Senders outside your network need HTTPS in front of it.
 # See: https://github.com/JasonPuglisi/e-note-ion/blob/main/docs/webhook-reverse-proxy.md
 #
 # port = 8080
-# Bind to 0.0.0.0 to accept connections from outside localhost (e.g. Docker/Unraid).
-# Unraid: the template maps container port 8080 → host port 32800 by default.
-# Requires a TLS-terminating reverse proxy for external webhook sources.
+# By default, only this machine can connect. In Docker that's only the container
+# itself, so set this and publish the port too. The Unraid template maps it to
+# port 32800 on the server.
 # bind = "0.0.0.0"
 
-# Named credentials — one section per integration.
-# Each credential is scoped to specific webhook endpoints via the webhooks list.
-# To generate an argon2id hash for a plaintext secret:
+# The app adds a credential for each of these on first start: diving, health,
+# message (admin), notion, plex, scheduler and state. The secret is shown once in
+# the log. Only its hash is kept here. To replace one, delete its section and
+# restart.
+#
+# To use a secret of your own, put its argon2id hash here:
 #   python -c "from argon2 import PasswordHasher; print(PasswordHasher().hash('your-secret'))"
 #
-# [webhook.credentials.health]
-# secret_hash = "$argon2id$v=19$m=65536,t=3,p=4$..."
-# webhooks = ["health"]
-# Auto-generated on first startup. Used to authenticate GET /health endpoint.
-# Check the log for the plaintext secret.
-#
-# [webhook.credentials.scheduler]
-# secret_hash = "$argon2id$v=19$m=65536,t=3,p=4$..."
-# webhooks = ["scheduler"]
-#
-# [webhook.credentials.state]
-# secret_hash = "$argon2id$v=19$m=65536,t=3,p=4$..."
-# webhooks = ["state"]
-# Auto-generated on first startup. Used to authenticate the GET /state endpoint
-# (current board content + quiet/public toggle state — read by HomeBridge etc.).
-# Check the log for the plaintext secret.
+# The webhooks list is what the credential can be used for:
 #
 # [webhook.credentials.plex]
 # secret_hash = "$argon2id$v=19$m=65536,t=3,p=4$..."
 # webhooks = ["plex"]
 #
-# [webhook.credentials.notion]
-# secret_hash = "$argon2id$v=19$m=65536,t=3,p=4$..."
-# webhooks = ["notion"]
-#
-# Message integration credentials live in a nested namespace.
-# The admin credential and all friend credentials are written automatically
-# by the scheduler and registration action — see content/contrib/message.md.
+# Message credentials have their own names. The app writes these too, when it
+# starts and when you register a friend. See content/contrib/message.md.
 #
 # [webhook.credentials.message.admin]
 # secret_hash = "$argon2id$v=19$m=65536,t=3,p=4$..."
@@ -414,42 +398,29 @@ city = "San Francisco"
 # webhooks = ["message"]
 
 # [health]
-# Optional: push a notification when overall health status changes, so a break
-# reaches you without polling GET /health. When alert_url is absent, nothing is
-# sent (the endpoint still works). See docs/health-alerts.md for recipes.
+# Optional: get a push when the overall health status changes, without checking
+# GET /health. See docs/health-alerts.md for the payload and recipes.
 #
-# alert_url — endpoint that receives the push. On each sustained transition,
-#   e-note-ion sends POST <url> with JSON {"previous": "healthy", "current":
-#   "error", "uptime_seconds": N, "unhealthy": {...}} where `unhealthy` carries
-#   only the targets that are actually unwell. Works with Slack/Discord
-#   webhooks, ntfy, Pushover, or a Home Assistant webhook trigger. Failures are
-#   logged and never affect the scheduler.
+# alert_url — where to send it, such as ntfy or a Home Assistant webhook. Slack,
+#   Discord and Pushover need something in between to reshape the JSON.
 # alert_url = "https://ntfy.sh/my-private-topic"
 #
-# alert_secret — sent as the X-Webhook-Secret header on the push. Optional;
-#   omit for services that authenticate via the URL itself.
+# alert_secret — sent as the X-Webhook-Secret header. Optional.
 # alert_secret = "a-long-random-string"
 #
-# alert_confirm_seconds — how long a new status must hold before it is
-#   reported. Stops a single failed run that recovers on the next one from
-#   producing a healthy→error→healthy pair of alerts. Default: 120.
+# alert_confirm_seconds — how long a new status has to last before it's reported,
+#   so one failed run that recovers doesn't send two alerts. Default: 120.
 # alert_confirm_seconds = 120
 
 # [homebridge]
-# Optional: push quiet/public mode transitions to HomeBridge so the Apple Home
-# switches update instantly instead of waiting for the next poll of GET /state.
-# When this section is absent, no outbound notifications are sent (the plugin can
-# still poll /state). See docs/homebridge.md for the full setup.
+# Optional: tell Homebridge about quiet and public mode changes right away, so the
+# Apple Home switches don't wait for the next check of GET /state. See
+# docs/homebridge.md for the full setup.
 #
-# url — the HomeBridge endpoint that receives the push. On each transition,
-#   e-note-ion sends POST <url> with JSON {"characteristic": "quiet"|"public",
-#   "value": true|false}. Use http://<homebridge-host>:<port>/ where <port>
-#   matches the plugin's pushPort; the path is ignored. Failures are logged and
-#   never block toggling.
+# url — http://<homebridge-host>:<port>/ where <port> is the plugin's pushPort.
+#   The path is ignored.
 # url = "http://homebridge.local:51828/"
 #
-# secret — sent as the X-Webhook-Secret header on the push. The companion plugin
-#   auto-generates this and prints the plaintext in the Homebridge log once
-#   (storing only a hash); copy that value here. Required when the plugin has a
-#   secret set (it always does), or the push is rejected with 401.
+# secret — the push secret from the Homebridge log, where it's shown once. Without
+#   it, the plugin rejects the push with a 401.
 # secret = "paste-the-plaintext-from-the-homebridge-log"
