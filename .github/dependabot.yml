@@ -1,28 +1,23 @@
+# Monthly, in one PR per ecosystem, which dependabot-auto-merge.yml merges once CI
+# passes. Security fixes get their own PR right away. New major versions are left
+# out: they're taken in batches during maintenance. Each ecosystem has its own day,
+# so one merge can't leave the other PR behind main.
 version: 2
 updates:
   - package-ecosystem: uv
     directory: /
     schedule:
-      interval: weekly
-    # The LICENSE.txt exclude-paths workaround for
-    # dependabot/dependabot-core#13960 was removed on 2026-09-06 (#595). That
-    # upstream issue closed as completed on 2026-05-13; the PR our comment used
-    # to cite, #14197, turned out to be an unrelated FileFetcher refactor that
-    # never merged, so the fix landed elsewhere.
-    #
-    # If the weekly uv run starts failing to parse LICENSE.txt, restore:
-    #   exclude-paths:
-    #     - "LICENSE.txt"
-    # Paths are repo-root-relative; a leading slash is rejected by Dependabot's
-    # config validator.
+      interval: cron
+      cronjob: "0 14 1 * *"
+    cooldown:
+      default-days: 7  # a bad release is usually pulled within days. Security fixes don't wait
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
     groups:
-      all:
+      updates:
         patterns: ["*"]
-      # Security updates are not covered by the version-update group above:
-      # without this, Dependabot opens one PR per vulnerable package. CI's
-      # pip-audit step then fails each of them on the *other* packages' CVEs,
-      # so none can ever go green (Oct-Nov 2026: seven PRs deadlocked this
-      # way). One grouped PR fixes every open advisory at once.
+      # One PR for every open advisory. Separate ones can block each other.
       security:
         applies-to: security-updates
         patterns: ["*"]
@@ -30,7 +25,17 @@ updates:
   - package-ecosystem: github-actions
     directory: /
     schedule:
-      interval: weekly
+      interval: cron
+      cronjob: "0 14 2 * *"
+    cooldown:
+      default-days: 7  # a bad release is usually pulled within days. Security fixes don't wait
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
     groups:
-      all:
+      updates:
+        patterns: ["*"]
+      # One PR for every open advisory. Separate ones can block each other.
+      security:
+        applies-to: security-updates
         patterns: ["*"]
