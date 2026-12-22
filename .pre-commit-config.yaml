@@ -21,12 +21,17 @@ repos:
     hooks:
       - id: pip-audit
         name: pip-audit
-        # Audit the project's locked dependencies (same as CI's `uv run
-        # pip-audit`), not pip-audit's own isolated pre-commit sandbox. The
+        # CI runs this same hook, so exceptions live here only. Audit the
+        # project's locked dependencies, not pip-audit's own isolated
+        # pre-commit sandbox. The
         # upstream pypa/pip-audit hook audits that sandbox, which falsely
         # tripped on a pip CVE in the sandbox's own pip and blocked every
         # local commit. pip-audit's version is pinned via the dev dependency.
-        entry: uv run pip-audit
+        #
+        # CVE-2026-137940: a crash in Pillow's ImageMath, which nothing here
+        # uses (test_color.py checks). No fixed Pillow exists yet: remove this
+        # once one does.
+        entry: uv run pip-audit --ignore-vuln CVE-2026-137940
         language: system
         pass_filenames: false
         always_run: true
