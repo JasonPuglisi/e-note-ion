@@ -6,6 +6,8 @@ version: 2
 updates:
   - package-ecosystem: uv
     directory: /
+    allow:
+      - dependency-type: all  # indirect packages are in the image too
     schedule:
       interval: cron
       cronjob: "0 14 1 * *"
@@ -39,3 +41,29 @@ updates:
       security:
         applies-to: security-updates
         patterns: ["*"]
+
+  - package-ecosystem: pre-commit
+    directory: /
+    schedule:
+      interval: cron
+      cronjob: "0 14 3 * *"
+    cooldown:
+      default-days: 7
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major"]
+    groups:
+      updates:
+        patterns: ["*"]
+
+  # Only new builds of the same tag. A new Python version also changes
+  # .python-version and pyproject.toml, so it's done by hand. No group:
+  # fetch-metadata reads a grouped digest update as a major version.
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: cron
+      cronjob: "0 14 4 * *"
+    ignore:
+      - dependency-name: "*"
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
