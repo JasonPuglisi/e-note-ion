@@ -4,334 +4,210 @@
 
 [![CI](https://github.com/JasonPuglisi/e-note-ion/actions/workflows/ci.yml/badge.svg)](https://github.com/JasonPuglisi/e-note-ion/actions/workflows/ci.yml)
 
-A self-hosted, code-first content scheduler for Vestaboard split-flap
-displays. Define your board content as version-controlled JSON — cron
-schedules, templated messages, live data integrations, and a priority queue —
-with no web UI or cloud dependency required. Supports both the
-[Note](https://shop.vestaboard.com/products/note) (3×15) and the Flagship
-(6×22).
+A self-hosted content scheduler for Vestaboard split-flap displays: the
+[Note](https://www.vestaboard.com/note) (3×15) and the Flagship (6×22).
+
+You write messages as JSON files with cron schedules and priorities, or turn on
+the bundled ones: weather, calendars, transit, now playing, and
+[more](https://github.com/JasonPuglisi/e-note-ion/blob/main/content/README.md#contrib-integrations). There's no web UI, database,
+or extra cloud service, just files and one Python process.
 
 > This project is primarily agent-developed using [Claude](https://claude.ai),
 > with human design, decision-making, guidance, and review. See
-> [Philosophy](#philosophy) for more on the approach.
+> [Philosophy](#philosophy).
 
-## Who this is for
+It suits people who want to run their board like infrastructure. If you'd rather
+have a web UI and drag-and-drop scheduling, try
+[FiestaBoard](https://github.com/Fiestaboard/FiestaBoard). There are more
+[alternatives](#alternatives) below.
 
-E•NOTE•ION is built for developers and power users who want to treat their
-board like infrastructure: content in files, schedules in cron, secrets in
-`config.toml`, deploys in Docker.
+## Quick start with Docker
 
-If you'd prefer a friendlier experience — a web UI, drag-and-drop scheduling,
-and a polished setup flow — check out
-[FiestaBoard](https://github.com/Fiestaboard/FiestaBoard), which nails that
-use case beautifully.
+**1. Get a Vestaboard API token.** Create one in the API tab at
+[web.vestaboard.com](https://web.vestaboard.com), or in the mobile app under
+Settings → Advanced Settings. Allow both **Read** and **Write**. It's shown only
+once.
 
-## See also
+**2. Create `config.toml`:**
 
-The Vestaboard community has built a lot of great tooling:
+```toml
+[scheduler]
+# model = "flagship"                # uncomment for a 6×22 board
+timezone = "America/Los_Angeles"    # the container uses UTC without this
+content_enabled = ["weather"]
 
-| Project | What it does well |
-|---|---|
-| [FiestaBoard](https://github.com/Fiestaboard/FiestaBoard) | Full-featured self-hosted app with a web UI and a rich scheduling experience |
-| [Vestaboard+](https://www.vestaboard.com/vestaboard-plus) | Official cloud subscription with Zapier/IFTTT integration and a curated app marketplace |
-| [jparise/vesta](https://github.com/jparise/vesta) | Clean Python library for the Vestaboard API — great if you want to build your own tooling |
-| [natekspencer/hacs-vestaboard](https://github.com/natekspencer/hacs-vestaboard) | Home Assistant integration for triggering board updates from automations |
-| [Zapier](https://zapier.com) / [IFTTT](https://ifttt.com) | No-code workflow triggers via Vestaboard+ — lowest barrier to entry |
-| MCP servers | Emerging tools for LLM-driven board updates from Claude and other agents |
+[vestaboard]
+api_key = "your-vestaboard-api-token"
 
-## Running with Docker (recommended)
+[weather]
+city = "San Francisco"
+```
 
-Pre-built multi-arch images (`linux/amd64`, `linux/arm64`) are published to
-the GitHub Container Registry on each release.
+This file holds your secrets, so never commit it. The app also writes to it, to
+save sign-ins and mode changes. On Linux, let the container's user (`nobody`,
+65534) do that:
 
-First copy `config.example.toml` to `config.toml` and fill in your API keys
-and settings (see [Configuration](#configuration) below). Then run:
+```bash
+sudo chgrp 65534 config.toml && chmod 660 config.toml
+```
+
+**3. Run it:**
 
 ```bash
 docker run -d \
   --name e-note-ion \
   --restart unless-stopped \
-  -v /path/to/config.toml:/app/config.toml \
+  -v "$PWD/config.toml:/app/config.toml" \
+  -v e-note-ion-data:/app/data \
   ghcr.io/jasonpuglisi/e-note-ion:latest
 ```
 
-Don't mount `config.toml` read-only (`:ro`): the scheduler saves login tokens
-and mode changes to it.
+Don't mount `config.toml` read-only (`:ro`).
 
-To mount personal content, add a volume pointing at `/app/content/user`:
+**4. Check the log** with `docker logs -f e-note-ion`. It shows what's on the
+board now, then each schedule it loaded. The weather appears at the top of the
+next hour.
 
-```bash
-  -v /path/to/your/content:/app/content/user \
-```
+Images are built for `linux/amd64` and `linux/arm64`. To stay on one major
+version, use a tag such as `:2` instead of `:latest`.
 
-Contrib integrations require their own API keys and configuration — see
-[`content/README.md`](content/README.md) for details.
+## Next steps
 
-### Unraid
+- **Turn on more content.** Add names to `content_enabled` and fill in their
+  settings. [Contrib integrations](https://github.com/JasonPuglisi/e-note-ion/blob/main/content/README.md#contrib-integrations)
+  lists them, each with a setup guide.
+  [`config.example.toml`](https://github.com/JasonPuglisi/e-note-ion/blob/main/config.example.toml) has every setting.
+- **Write your own.** Put JSON files in a folder and mount it with
+  `-v /path/to/your/content:/app/content/user`. The format is in
+  [`content/README.md`](https://github.com/JasonPuglisi/e-note-ion/blob/main/content/README.md).
+- **Receive webhooks,** for Plex, friend messages, Notion, and quiet mode from
+  your phone. See [Webhooks](https://github.com/JasonPuglisi/e-note-ion/blob/main/docs/webhook-reverse-proxy.md).
+- **Hear about problems.** See [Health](https://github.com/JasonPuglisi/e-note-ion/blob/main/docs/health-alerts.md).
+- **Use Apple Home** switches for quiet and public mode. See
+  [Homebridge](https://github.com/JasonPuglisi/e-note-ion/blob/main/docs/homebridge.md).
 
-An Unraid Docker template is available in a
-[separate repository](https://github.com/JasonPuglisi/unraid-templates).
-It exposes config file path, user content directory, timezone, and webhook
-port as UI fields.
+Restart the container after changing the config or content.
 
-### Viewing container logs
+### Integrations that need you to sign in
 
-Some integrations print important messages to stdout during startup or
-operation — for example, an authentication code and URL you need to visit
-to complete an OAuth flow. Check the container logs to see these messages.
+Trakt and YouTube print a short code and a web address to the log. Open the
+address on any device, enter the code and approve access. The app saves the
+sign-in to `config.toml`.
 
-**Docker:**
-```bash
-docker logs e-note-ion
-# or follow live:
-docker logs -f e-note-ion
-```
+Until then, their templates are skipped with a warning, `/health` counts them as
+errors, and everything else runs normally.
 
-**Unraid:** In the Unraid web UI, go to **Docker** → click the container
-icon next to **e-note-ion** → **Logs**.
+## Settings
 
-### Integrations that require interactive auth
-
-Some integrations (e.g. Trakt.tv) use an **OAuth device code flow**: the
-scheduler prints a short code and URL to the container logs, you visit
-the URL on any device and approve access, and tokens are automatically
-saved to `config.toml`. No browser on the scheduler host is required.
-
-Until auth is complete, templates from that integration are silently skipped
-and the display shows other content normally. See each integration's sidecar
-doc under [`content/contrib/`](content/contrib/) for setup details.
-
-## Upgrading
-
-Breaking changes and the steps to move between major versions are in
-[MIGRATIONS.md](MIGRATIONS.md). Check it before upgrading across a major.
-
-## Configuration
-
-Copy `config.example.toml` to `config.toml` and fill in your values:
-
-```bash
-cp config.example.toml config.toml
-# edit config.toml — add your Vestaboard API key and any integration settings
-```
-
-`config.toml` is git-ignored and contains secrets — never commit it.
-
-Key `[scheduler]` settings:
+These go under `[scheduler]`:
 
 | Key | Default | Description |
 |---|---|---|
-| `model` | `"note"` | Display model: `"note"` (3×15) or `"flagship"` (6×22) |
-| `public` | `false` | When `true`, skip templates marked `private = true` (for shared/guest-visible spaces). Can be toggled at runtime via `POST /webhook/scheduler` with `{"action": "public"}` or `{"action": "private"}` |
-| `content_enabled` | _(absent)_ | Content filter for cron-scheduled templates in both `user/` and `contrib/`: absent = all user loads, no contrib; `["*"]` = all user + all contrib; `["bart", "my_quotes"]` = only matching stems from either directory. **Webhook-only integrations (`plex`, `message`, `notion`) are unaffected — their webhooks fire regardless of this setting.** |
-| `timezone` | system TZ | IANA timezone for cron job scheduling (e.g. `"America/Los_Angeles"`) |
-| `log_level` | `"INFO"` | Logging level: `"DEBUG"`, `"INFO"`, `"WARNING"`, `"ERROR"`, `"CRITICAL"`. `"DEBUG"` shows per-integration cache hits, retry attempts, and state transitions |
-| `quiet` | `false` | When `true`, render content to virtual state instead of sending it to the board. Normally written by `POST /webhook/scheduler` with `{"action": "quiet"}` / `{"action": "wake"}` (optionally `"delay": <seconds>`; see [`scheduler.md`](content/contrib/scheduler.md)), but can be set manually before startup |
-| `min_hold` | `60` | Minimum seconds any message stays on display before a high-priority (≥8) queued message can interrupt it. Set to `0` to disable (not recommended for physical displays). |
+| `model` | `"note"` | `"note"` (3×15) or `"flagship"` (6×22) |
+| `content_enabled` | _(absent)_ | Which content files run on a schedule, by name without `.json`. Absent: all of `user/`, none of `contrib/`. `["*"]`: everything. `["bart", "my_quotes"]`: only those, from either folder. `[]`: nothing. Webhooks work whatever this says. |
+| `timezone` | system timezone | [IANA name](https://en.wikipedia.org/wiki/List_of_tz_database_time_zones) for schedules and displayed times, such as `"America/Los_Angeles"` |
+| `public` | `false` | Hide templates marked `private`, for when guests can see the board |
+| `quiet` | `false` | Stop updating the board, and keep the latest message ready for when it wakes |
+| `min_hold` | `60` | Seconds every message stays up before a queued one with priority 8 or higher can replace it. `0` turns this off, which isn't recommended: the flaps need time to settle. |
+| `log_level` | `"INFO"` | `"DEBUG"`, `"INFO"`, `"WARNING"`, `"ERROR"` or `"CRITICAL"`. `"DEBUG"` adds cache hits, retries and state changes. |
 
-### Calendar-driven gating
+You can switch `public` and `quiet` while the app is running, from
+[webhooks](https://github.com/JasonPuglisi/e-note-ion/blob/main/content/contrib/scheduler.md) or
+[Apple Home](https://github.com/JasonPuglisi/e-note-ion/blob/main/docs/homebridge.md). The app saves the change here.
 
-Optionally let calendar events open or close template gates at runtime. When the
-gate is closed, the cron continues to fire but the enqueue is silently dropped
-until a covering event reopens it. The motivating use case: "show BART only on
-days I commute" — list `bart.departures` in `gated_templates`, then mark commute
-days on a calendar event with `vestaboard:bart.departures` in the description.
+Calendar events can also turn templates on and off, such as showing BART only on
+days you commute. See `[scheduler.calendar_schedule]` in
+[`config.example.toml`](https://github.com/JasonPuglisi/e-note-ion/blob/main/config.example.toml).
 
-Reuses the calendars already configured under `[calendar]` (both ICS and CalDAV).
-In any event description, write `vestaboard:<token>` keywords (one per line,
-case-insensitive). The token is a file stem (`bart`) or fully-qualified template
-id (`bart.departures`); prefix with `!` to deny instead of allow. Deny wins on
-conflict. Webhook and refresh enqueues are not gated — only cron firings are.
+## Upgrading
 
-```toml
-[scheduler.calendar_schedule]
-gated_templates = ["bart.departures"]   # closed by default; calendar opens
+```bash
+docker pull ghcr.io/jasonpuglisi/e-note-ion:latest
+docker rm -f e-note-ion
 ```
 
-See `config.example.toml` for the full keyword grammar and edge cases.
+Then run the `docker run` command again. Your config and the `e-note-ion-data`
+volume are kept. Without that volume, each new container starts with an empty
+health history.
 
-## Health monitoring
+Before moving to a new major version, follow [MIGRATIONS.md](https://github.com/JasonPuglisi/e-note-ion/blob/main/MIGRATIONS.md).
 
-Credentials are validated once at startup. An integration whose key the service
-rejects (HTTP 401/403) is marked unhealthy immediately and shows on `/health`,
-rather than staying silent until its cron next fires — up to a day later for the
-daily ones. Startup continues either way: one expired token does not take the
-board down.
+## Other ways to run it
 
-When the [webhook listener](#configuration) is enabled, a health endpoint is
-available at `GET /health`. It returns a JSON summary of all registered
-integration statuses, useful for uptime monitoring (e.g. UptimeRobot).
+### Unraid
 
-**Authentication:** A credential is auto-generated on first startup — check
-the container logs for the plaintext secret. Pass it as
-`X-Webhook-Secret: <secret>` (preferred) or `?secret=<secret>`.
+Use the template in
+[unraid-templates](https://github.com/JasonPuglisi/unraid-templates). It has
+fields for the config file, your content folder, the data folder, timezone and
+webhook port. Create the config file first.
 
-**HTTP status codes:**
-- `200` — everything healthy (or unknown)
-- `503` — one or more targets degraded or errored
+For the log, open the **Docker** tab, click the e-note-ion icon, then **Logs**.
 
-**Response format:**
-```json
-{
-  "status": "healthy",
-  "uptime_seconds": 3600,
-  "vestaboard": {
-    "status": "healthy",
-    "last_success": "2026-01-01T12:00:00+00:00",
-    "last_expected_empty": null,
-    "last_error": null,
-    "last_error_message": null,
-    "last_locked": "2026-01-01T07:00:00+00:00",
-    "locked_events": 2,
-    "success_rate": 1.0,
-    "total_events": 10,
-    "registered_at": "2026-01-01T08:00:00+00:00"
-  },
-  "integrations": {
-    "weather": {
-      "status": "healthy",
-      "last_success": "2026-01-01T12:00:00+00:00",
-      "last_expected_empty": null,
-      "last_error": null,
-      "last_error_message": null,
-      "last_locked": null,
-      "locked_events": 0,
-      "success_rate": 1.0,
-      "total_events": 10,
-      "registered_at": "2026-01-01T08:00:00+00:00"
-    }
-  }
-}
-```
+### PyPI
 
-The `vestaboard` key tracks the display send path itself (POST to the
-Read/Write API) separately from integrations, so a Vestaboard outage does
-not smear across every integration's status — and vice versa. Each target
-tracks the last 20 events in a rolling buffer. Status levels: `healthy`
-(≥70% non-error rate), `degraded` (below threshold), `error` (all errors),
-`unknown` (no events yet). Expected empty data (e.g. nothing playing, no
-events today) counts as healthy — only API failures trigger degraded/error.
-Vestaboard `locked` responses (HTTP 423 during quiet hours) are tracked
-separately via `last_locked` / `locked_events` and do not affect status.
-
-Health events are persisted to `data/health.jsonl` so that history survives
-container restarts. Events older than 7 days are automatically purged. In
-Docker, the `data/` directory is an anonymous volume — no user configuration
-is needed for persistence across stop/start cycles.
-
-A periodic health summary also logs to the console every hour, showing
-non-healthy integrations and their recent error rates.
-
-## Board state endpoint
-
-When the [webhook listener](#configuration) is enabled, `GET /state` returns the
-current board content plus the runtime mode toggles:
-
-```json
-{
-  "modes": { "quiet": false, "public": false },
-  "source": "board",
-  "grid": [[8, 0, 0]],
-  "rendered": "HELLO",
-  "timestamp": "2026-01-01T12:00:00-08:00"
-}
-```
-
-`modes` is always present; `grid`/`rendered`/`timestamp` are `null` when no
-content is known. `source` is `board` (last grid sent), `virtual` (quiet-mode
-buffer), or `empty`. Add `?refresh=true` to force an authoritative fetch from the
-Vestaboard API. Authentication uses the auto-generated `state` credential
-(`X-Webhook-Secret` header or `?secret=`), like `/health`.
-
-## Apple Home (HomeBridge)
-
-Quiet and Public modes can be exposed as native Apple Home switches via
-HomeBridge — manual toggles, Siri, and Home automations. The `GET /state`
-endpoint above keeps the switches in sync, and an optional `[homebridge]` config
-section pushes mode changes to HomeBridge instantly. See
-[`docs/homebridge.md`](docs/homebridge.md) for the full setup.
-
-## Installing from PyPI
-
-**Requirements:** Python 3.14+
+Needs Python 3.14 or later.
 
 ```bash
 pip install e-note-ion
+e-note-ion --config /path/to/config.toml    # default: ./config.toml
 ```
 
-Create a config file and run:
+The package has the scheduler but not the bundled content, so it only runs your
+own files, from `content/user/` in the folder you start it in. For the bundled
+content, or the Plex, Notion and friend message webhooks, use Docker or the
+source.
+
+### From source
+
+Needs Python 3.14 or later and [uv](https://github.com/astral-sh/uv).
 
 ```bash
-cp config.example.toml config.toml  # fill in your API key
-e-note-ion                           # or: e-note-ion --config /path/to/config.toml
-```
-
-Use `e-note-ion --help` for CLI options.
-
-## Running from source
-
-**Requirements:** Python 3.14+, [uv](https://github.com/astral-sh/uv)
-
-```bash
+git clone https://github.com/JasonPuglisi/e-note-ion.git
+cd e-note-ion
 uv sync
-cp config.example.toml config.toml  # fill in your API key
+cp config.example.toml config.toml    # then fill it in
 uv run e-note-ion
 ```
 
-## Content files
+Your own content goes in `content/user/`, which Git ignores.
 
-Content is defined as JSON files in two directories:
+## Alternatives
 
-- **`content/contrib/`** — bundled community-contributed content, disabled by
-  default. Enable via `[scheduler].content_enabled` in `config.toml`.
-- **`content/user/`** — personal content. Loaded automatically when
-  `content_enabled` is absent; filtered alongside contrib when it is set.
-  Git-ignored; mount your own directory here or symlink to a private repo.
-
-See [`content/README.md`](content/README.md) for the full content format
-reference, including template fields, variables, color squares, priority
-guidelines, schedule overrides, and available integrations.
+| Project | What it does well |
+|---|---|
+| [FiestaBoard](https://github.com/Fiestaboard/FiestaBoard) | Full-featured self-hosted app with a web UI and rich scheduling |
+| [Vestaboard+](https://www.vestaboard.com/plus) | Vestaboard's own subscription, with ready-made channels and [Zapier](https://www.vestaboard.com/help/zapier) and [IFTTT](https://www.vestaboard.com/help/ifttt) connections |
+| [jparise/vesta](https://github.com/jparise/vesta) | Clean Python library for the Vestaboard API, for building your own tools |
+| [natekspencer/ha-vestaboard](https://github.com/natekspencer/ha-vestaboard) | Home Assistant integration for updating the board from automations |
+| MCP servers | Emerging tools for updating the board from Claude and other agents |
 
 ## Philosophy
 
-**Content as code.** Board messages live in JSON files alongside your other
-dotfiles and configs. They're version-controlled, diff-able, and deployable
-the same way as everything else. There's no database to back up, no UI state
-to sync, and no vendor lock-in — just files, cron, and a single Python
-process.
+**Content as code.** Messages live in JSON files next to your other configs:
+versioned, diffable, and deployed the same way as everything else. There's no
+database to back up, no UI state to sync, and no vendor lock-in.
 
-**An AI development experiment.** E•NOTE•ION is also an ongoing exploration of
-agentic software development. Most of the implementation is written by Claude,
-with a human setting direction, reviewing plans, and making architectural
-calls. The goal isn't to remove the human — it's to see how far thoughtful
-human–AI collaboration can go on a real project with real constraints.
+**An AI development experiment.** Claude writes most of the code. A human sets
+direction, reviews plans, and makes the architectural calls. The goal isn't to
+remove the human. It's to see how far thoughtful collaboration can go on a real
+project with real constraints.
 
 ## Development
 
-```bash
-uv sync
-uv run pre-commit install
-```
-
-Run the full check suite before committing:
-
-```bash
-uv run pre-commit run --all-files              # lint, format, types, security, CVEs, JSON
-uv run pytest --cov --cov-report=term-missing
-```
+See [CONTRIBUTING.md](https://github.com/JasonPuglisi/e-note-ion/blob/main/CONTRIBUTING.md).
 
 ### Integration tests
 
-Integration tests hit the real APIs and are excluded from the default `pytest`
-run. To run them locally:
+These call the real APIs, so a plain `pytest` skips them:
 
 ```bash
-cp .env.example .env
-# fill in your API keys — bare values, no surrounding quotes
+cp .env.example .env    # then add your keys, without quotes
 uv run pytest -m integration -v
 ```
 
-Required keys:
+Fill in the keys for the integrations you're testing, and add `-k <name>` to run
+just those. If a test is skipped for a missing key, the run exits with code 5.
+`.env` is git-ignored: never commit it.
 
 | Key | Where to get it |
 |---|---|
@@ -352,10 +228,8 @@ Required keys:
 | `DIVING_LAT` | Station latitude |
 | `DIVING_LON` | Station longitude |
 | `YNAB_API_KEY` | [app.ynab.com/settings/developer](https://app.ynab.com/settings/developer) → Personal Access Token |
-| `YNAB_BUDGET_ID` | Budget UUID from the YNAB web app URL |
-| `UPTIMEROBOT_API_KEY` | [uptimerobot.com/dashboard.php#mySettings](https://uptimerobot.com/dashboard.php#mySettings) → API Settings → Main API Key |
+| `YNAB_BUDGET_ID` | Budget UUID from the YNAB web app URL (optional if you have one budget) |
+| `UPTIMEROBOT_API_KEY` | [dashboard.uptimerobot.com/integrations](https://dashboard.uptimerobot.com/integrations) → Main API key |
 | `GOOGLE_CLIENT_ID` | [console.cloud.google.com/apis/credentials](https://console.cloud.google.com/apis/credentials) → OAuth 2.0 Client ID (TV/limited input device) |
 | `GOOGLE_CLIENT_SECRET` | Same OAuth client as above |
 | `GOOGLE_REFRESH_TOKEN` | Run YouTube auth flow once and copy from `config.toml` (Production OAuth mode → no expiry; Testing → 7-day) |
-
-`.env` is git-ignored — never commit it.

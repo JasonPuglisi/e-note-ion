@@ -1,141 +1,199 @@
-# Webhook TLS setup
+# Webhooks
 
-The built-in webhook listener speaks plain HTTP. For **local senders** — Plex
-Media Server on the same host or LAN, iOS Shortcuts on Wi-Fi — that is fine:
-traffic never leaves your network. For **external senders** — iOS Shortcuts
-over cellular, any service originating outside your LAN — the credential secret
-would be transmitted in plaintext, so TLS is required.
+Webhooks let other apps push to the board: Plex, Notion, friends' messages, dive
+dates, and quiet or public mode from your phone. The same listener serves
+[`GET /health`](health-alerts.md) and [`GET /state`](homebridge.md#get-state).
 
-This page covers the recommended setup options.
+This page covers turning it on, then reaching it safely from outside your home.
 
----
+## Turn it on
 
-## Option 1 — Cloudflare Tunnel (recommended)
+**1. Add this to `config.toml`:**
 
-[Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/connections/connect-networks/)
-exposes a local port on the public internet at a stable `https://` URL with
-automatic TLS. No domain ownership is required (Cloudflare provides a free
-`*.trycloudflare.com` hostname), no router port forwarding, and no certificate
-management.
+```toml
+[webhook]
+bind = "0.0.0.0"
+# port = 8080
+```
 
-`cloudflared` runs as a lightweight sidecar container alongside e-note-ion —
-a clean fit for both Docker Compose and Unraid.
+The listener runs whenever a `[webhook]` section exists. If you copied
+`config.example.toml`, it's already there. To turn it off, delete the section and
+any `[webhook.credentials.…]` sections under it.
 
-### Step 1 — Create a tunnel
+Without `bind`, only the machine running the app can connect. In Docker that
+means only the container itself, so you need `0.0.0.0` unless a proxy shares the
+container's network, as in [Docker Compose](#docker-compose) below.
 
-1. Log in to the [Cloudflare Zero Trust dashboard](https://one.dash.cloudflare.com/).
-2. Go to **Networks → Tunnels** and click **Create a tunnel**.
-3. Select **Cloudflared** as the connector type, give the tunnel a name, and
-   follow the prompts. At the end, copy the **tunnel token** shown on screen
-   (a long base64 string). Keep it safe — treat it like a password.
-4. Under **Public Hostname**, add a route: point any hostname to
-   `http://localhost:8080` (the webhook listener's internal address). Save.
+**2. With Docker, publish the port.** Add one of these to `docker run`:
 
-### Unraid
+| Option | Who can connect |
+|---|---|
+| `-p 8080:8080` | Your network |
+| `-p 127.0.0.1:8080:8080` | Only that machine, for a reverse proxy running on it |
 
-1. In the Unraid **Community Applications** panel, search for **cloudflared**
-   and install it.
-2. Set the `TUNNEL_TOKEN` environment variable to the token from Step 1.
-3. In your e-note-ion Docker settings, set `bind = "0.0.0.0"` in `config.toml`
-   and confirm the webhook port mapping is active (container `8080` → host
-   `32800` by default).
-4. Start the cloudflared container. Your public webhook URL will be the
-   hostname you configured in the Cloudflare dashboard:
-   ```
-   https://<your-hostname>/webhook/<integration>
-   ```
+The Unraid template maps it to port `32800` on the server.
 
-> **Note:** Both containers must be on the same Docker bridge network so
-> cloudflared can reach e-note-ion at `http://e-note-ion:8080`, or configure
-> cloudflared to target the host IP (e.g. `http://172.17.0.1:32800`) instead
-> of `localhost`.
+**3. Restart, and copy the secrets from the log.** On first start the app makes a
+separate secret for each of `diving`, `health`, `message`, `notion`, `plex`,
+`scheduler` and `state`:
+
+```
+Webhook credential auto-generated for 'plex' and saved to config.toml as [webhook.credentials.plex]. Copy this into your webhook sender (as X-Webhook-Secret header or ?secret= query param): <secret>
+```
+
+Each secret is shown once, because the app keeps only a hash of it. To replace
+one, delete its section from `config.toml` and restart.
+
+## Send a request
+
+```bash
+curl -X POST http://<host>:8080/webhook/scheduler \
+  -H "X-Webhook-Secret: <scheduler secret>" \
+  -H "Content-Type: application/json" \
+  -d '{"action": "quiet"}'
+```
+
+If a sender can't set headers, add `?secret=<secret>` to the URL instead. Prefer
+the header: URLs tend to end up in other services' logs.
+
+Each integration's guide has its payload:
+[diving](../content/contrib/diving.md), [message](../content/contrib/message.md),
+[notion](../content/contrib/notion.md), [plex](../content/contrib/plex.md) and
+[scheduler](../content/contrib/scheduler.md).
+
+| Status | Meaning |
+|---|---|
+| `200` | Accepted. The body is `Enqueued`, `Interrupted` or `Discarded`. `Discarded` means the request queued no message itself. That's always so for `plex`, `scheduler` and `diving`. Anywhere else, check the log. |
+| `400` | The body isn't valid JSON. Anything past 64 KB is cut off. |
+| `401` | The secret is missing, wrong, or for something else |
+| `404` | Wrong path, or that integration has no webhook |
+| `500` | The integration rejected the request. The log says why. |
+| `503` | Too many secrets are being checked at once. Try again shortly. |
+
+## Do you need HTTPS?
+
+The listener speaks plain HTTP, so anyone on the path can read the secret.
+
+- **Senders on your own network,** such as Plex or a phone on Wi-Fi: plain HTTP is
+  fine.
+- **Senders outside it,** such as Notion or a phone on cellular: use one of the
+  options below. Neither of the first two needs port forwarding on your router.
+
+| Option | Use it when |
+|---|---|
+| [Cloudflare Tunnel](#option-1--cloudflare-tunnel) | A service or person outside needs to reach it, and you have a domain on Cloudflare |
+| [Tailscale](#option-2--tailscale) | Every sender is a device of yours. No domain needed. |
+| [Your own reverse proxy](#option-3--your-own-reverse-proxy) | You already run nginx, Caddy or similar |
+
+If it's reachable from the internet, add [rate limiting](#rate-limiting) too.
+
+## Option 1 — Cloudflare Tunnel
+
+[Cloudflare Tunnel](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/)
+gives the listener a public `https://` address and handles the certificate. A
+small `cloudflared` container makes the connection outward.
+
+You need a domain on Cloudflare. The free `*.trycloudflare.com` addresses don't
+need one, but they change every time and are only
+[meant for testing](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/do-more-with-tunnels/trycloudflare/).
+
+### Create the tunnel
+
+1. In the [Cloudflare dashboard](https://dash.cloudflare.com/), go to
+   **Networking → Tunnels** and select **Create a tunnel**.
+2. Name it, and copy the token: the long string in the install command it shows.
+   Treat it like a password.
+3. Start `cloudflared` with that token, using one of the sections below.
+4. On the tunnel's **Routes** tab, select **Add route → Published application**.
+   Choose a hostname, and set the service URL from the section you used.
+
+Your webhook URLs are then `https://<your-hostname>/webhook/<integration>`.
 
 ### Docker Compose
 
-Run `cloudflared` as a sidecar sharing e-note-ion's network namespace:
+Here `cloudflared` shares e-note-ion's network, so you don't need `bind` or a
+published port. **Service URL:** `http://localhost:8080`
 
 ```yaml
 services:
   e-note-ion:
-    image: ghcr.io/jasonpuglisi/e-note-ion
+    image: ghcr.io/jasonpuglisi/e-note-ion:latest
+    restart: unless-stopped
     volumes:
       - ./config.toml:/app/config.toml
+      - data:/app/data
 
   cloudflared:
     image: cloudflare/cloudflared:latest
+    restart: unless-stopped
     command: tunnel --no-autoupdate run
     environment:
       - TUNNEL_TOKEN=${TUNNEL_TOKEN}
     network_mode: service:e-note-ion
     depends_on:
       - e-note-ion
+
+volumes:
+  data:
 ```
 
-With `network_mode: service:e-note-ion`, cloudflared shares e-note-ion's
-network stack and can reach the webhook listener at `http://localhost:8080`.
-Store `TUNNEL_TOKEN` in a `.env` file next to `docker-compose.yml` — do not
-commit it to version control.
+Put `TUNNEL_TOKEN=<token>` in a `.env` file next to it, and don't commit that
+file.
 
----
+### Unraid
 
-## Option 2 — Tailscale direct (sender on tailnet)
+1. Turn on the listener with `bind = "0.0.0.0"`, and check that the webhook port
+   is mapped in e-note-ion's Docker settings (`32800` by default).
+2. In **Community Applications**, install a **cloudflared** template and give it
+   the token. Depending on the template, that's a `TUNNEL_TOKEN` variable or part
+   of **Post Arguments**.
 
-If the webhook sender is a device you control that already has Tailscale
-installed (e.g. an iPhone running iOS Shortcuts), you can skip a public
-tunnel entirely. All traffic between Tailscale nodes is WireGuard-encrypted,
-so plain HTTP over the tailnet is safe.
+**Service URL:** `http://<unraid-ip>:32800`
 
-1. Ensure both the Unraid host and the sending device are on the same tailnet.
-2. Set `bind = "0.0.0.0"` in `config.toml`.
-3. Use the Unraid node's **Tailscale IP** (e.g. `100.x.x.x`) as the webhook
-   host:
-   ```
-   http://100.x.x.x:32800/webhook/<integration>?secret=<your-plaintext-secret>
-   ```
+`http://e-note-ion:8080` only works if both containers are on the same custom
+Docker network. On the default `bridge` network, containers
+[can't find each other by name](https://docs.docker.com/engine/network/drivers/bridge/).
 
-No router changes, no TLS certificates, no tunnel quota.
+## Option 2 — Tailscale
 
----
+Tailscale encrypts everything between your devices, so plain HTTP over it is
+safe.
 
-## Option 3 — Nginx Proxy Manager or Caddy (custom domain)
+1. Put the server and the sending device on the same tailnet.
+2. [Turn on the listener](#turn-it-on) with `bind = "0.0.0.0"`.
+3. Send to the server's Tailscale address and the published port, such as
+   `http://100.x.x.x:8080/webhook/<integration>`, or port `32800` on Unraid.
 
-If you already have a reverse proxy running and want to use a custom domain,
-point it at the webhook host port (`32800` by default on Unraid) and enable
-HTTPS as you normally would.
+## Option 3 — Your own reverse proxy
 
-The listener reads the credential secret from the `X-Webhook-Secret` header or
-the `?secret=` query parameter — no special header rewriting is required. Refer
-to your reverse proxy's own documentation for TLS and Let's Encrypt setup.
-
----
+Point it at the published port and set up HTTPS the way you usually do. The
+secret arrives in the `X-Webhook-Secret` header or the `secret` query parameter.
+Neither needs rewriting.
 
 ## Rate limiting
 
-The webhook listener has no built-in rate limiting. For deployments exposed to
-the public internet, rate limiting at the infrastructure layer is strongly
-recommended to protect credential endpoints from brute-force guessing.
+The listener has no rate limiting. If it's reachable from the internet, add some
+in front, so nobody can keep guessing secrets. Cover every path that takes one:
+`/webhook/`, `/health` and `/state`.
 
 ### Cloudflare (free plan)
 
-Applies when using **Option 1** with a custom domain in your Cloudflare
-account. Rate limiting rules are zone-level and require your own domain — they
-are not available on `*.trycloudflare.com` hostnames.
-
-> **Dashboard path:** Your domain → **Security → WAF → Rate limiting rules →
-> Create rule**
-
-Suggested rule:
+The free plan includes
+[one rule](https://developers.cloudflare.com/waf/rate-limiting-rules/). In your
+domain's dashboard, open **Security rules** and select **Create rule → Rate
+limiting rules**:
 
 | Field | Value |
 |---|---|
-| Name | `Webhook rate limit` |
-| When incoming requests match… | `URI Path contains /webhook/` |
-| And rate exceeds | `5 requests` in `10 seconds` per IP (free plan window and duration are fixed at 10s) |
-| Then take action | **Block** |
+| Rule name | `Webhook rate limit` |
+| When requests match | `URI Path` contains `/webhook/`, **or** equals `/health`, **or** equals `/state` |
+| With the same characteristics | IP |
+| When rate exceeds | 5 requests in 10 seconds |
+| Then take action | Block, for 10 seconds |
 
-The free plan includes **one rate limiting rule**; spending it here is the
-highest-value use. It fires at Cloudflare's edge before the request reaches
-`cloudflared`, so the origin never sees the blocked traffic.
+The free plan fixes both times at 10 seconds, and matches on the path but not
+the hostname, so the rule covers your whole domain. Blocked requests never reach
+your server.
 
 ### Nginx
 
@@ -143,26 +201,16 @@ highest-value use. It fires at Cloudflare's edge before the request reaches
 # In the http block:
 limit_req_zone $binary_remote_addr zone=webhook:10m rate=15r/m;
 
-# In the server/location block for the webhook path:
-location /webhook/ {
+# In the server block:
+location ~ ^/(webhook/|health$|state$) {
     limit_req zone=webhook burst=5 nodelay;
+    limit_req_status 429;    # the default, 503, is what /health sends when something is wrong
     proxy_pass http://127.0.0.1:8080;
 }
 ```
 
 ### Caddy
 
-Caddy does not include rate limiting in its standard build. Use the
+Caddy has no built-in rate limiting. Use the
 [`caddy-ratelimit`](https://github.com/mholt/caddy-ratelimit) plugin, or
-rely on Cloudflare edge rules if your domain is proxied through Cloudflare.
-
----
-
-## What you do NOT need
-
-- **Router port forwarding** — Cloudflare Tunnel handles inbound connections
-  without any changes to your router or firewall.
-- **A custom domain** — Cloudflare provides a free `*.trycloudflare.com`
-  hostname, or you can use your own.
-- **Certificate management** — Cloudflare provisions and renews TLS
-  certificates automatically.
+Cloudflare's rule if your domain goes through it.

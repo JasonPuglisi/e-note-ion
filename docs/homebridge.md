@@ -1,111 +1,130 @@
-# HomeBridge / Apple Home setup
+# Homebridge and Apple Home
 
-Control the Vestaboard's **Quiet** and **Public** modes from the Apple Home app
-(and Siri, Control Center, and Home automations) via [HomeBridge](https://homebridge.io/).
+Control the board's **Quiet** and **Public** modes from the Apple Home app, Siri,
+Control Center and Home automations, through
+[Homebridge](https://homebridge.io/).
 
-This complements the iOS Shortcuts / Focus automation path documented in
-[`content/contrib/scheduler.md`](../content/contrib/scheduler.md) — the same two
-modes, exposed as native Home switches.
+- **Quiet** stops updating the board, and shows the latest message when it wakes.
+- **Public** hides templates marked `private`.
 
----
+To use iOS Shortcuts and Focus modes instead, see
+[`scheduler.md`](../content/contrib/scheduler.md).
 
-## What e-note-ion provides
+## Set it up
 
-The scheduler already exposes everything HomeBridge needs:
+The companion plugin,
+[`homebridge-e-note-ion`](https://github.com/JasonPuglisi/homebridge-e-note-ion),
+puts both switches on one "Vestaboard" accessory. The Home app may still show two
+tiles, but they stay grouped and move between rooms together.
 
-| Direction | Endpoint | Purpose |
-|---|---|---|
-| **Set** | `POST /webhook/scheduler` | `{"action": "quiet"｜"wake"｜"public"｜"private"}` — toggle a mode (`wake` also takes an optional `"delay"` in seconds) |
-| **Read** | `GET /state` | Current `modes` (`quiet`/`public`) plus board content, for switch state sync |
-| **Push** | `[homebridge]` config (optional) | e-note-ion notifies HomeBridge instantly on a mode change |
+1. [Turn on the webhook listener](webhook-reverse-proxy.md#turn-it-on), so that
+   Homebridge can reach it.
+2. Copy the `scheduler` and `state` secrets from e-note-ion's log.
+3. In Homebridge, search for **e-note-ion**, install it, and fill in the
+   listener's address and both secrets. The
+   [plugin's README](https://github.com/JasonPuglisi/homebridge-e-note-ion#configuration)
+   covers every setting.
 
-Both endpoints authenticate with named webhook credentials
-(`X-Webhook-Secret` header or `?secret=` query param). The `scheduler` and
-`state` credentials are auto-generated on first startup — check the log for the
-plaintext secrets.
+The switches now work, and check for changes every 5 minutes by default.
 
-### `GET /state` response
+### Instant updates (optional)
+
+To update the switches as soon as a mode changes, have e-note-ion tell the
+plugin:
+
+1. Set `pushPort` in the plugin, such as `51828`, and restart Homebridge.
+2. Copy the push secret from the Homebridge log. It's shown once.
+3. Add this to e-note-ion's `config.toml` and restart it:
+
+```toml
+[homebridge]
+url = "http://<homebridge-host>:51828/"
+secret = "<push secret from the Homebridge log>"
+```
+
+The port has to match `pushPort`. The path doesn't matter. If the secret is
+missing or wrong, the plugin answers `401` and ignores the update.
+
+Keep the regular check on as a backup. If Homebridge can't be reached, the
+failure is logged and the mode still changes.
+
+### Networking
+
+Homebridge is usually on the same network as e-note-ion, often on the same
+machine, so plain HTTP is fine. If the traffic leaves your network, use
+[HTTPS](webhook-reverse-proxy.md#do-you-need-https).
+
+## Without the companion plugin
+
+[`homebridge-http-webhooks`](https://www.npmjs.com/package/homebridge-http-webhooks)
+can call the same endpoint. Define two switches whose on and off URLs `POST` to
+`/webhook/scheduler`, with the secret as a header and the action as a JSON body.
+Its README has the settings.
+
+You get two separate accessories, and they only know about changes made in the
+Home app. The plugin doesn't read `GET /state`, and can't use the `[homebridge]`
+push: it expects the switch and its new state in the URL.
+
+## API
+
+Use these to build your own. Each needs its own secret, as an
+`X-Webhook-Secret` header or `?secret=<secret>`.
+
+### Change a mode
+
+`POST /webhook/scheduler`, with the `scheduler` secret and one of these:
+
+| Body | Effect |
+|---|---|
+| `{"action": "quiet"}` | Turn quiet mode on |
+| `{"action": "wake"}` | Turn quiet mode off |
+| `{"action": "wake", "delay": 300}` | Turn quiet mode off after 300 seconds (up to 3600) |
+| `{"action": "public"}` | Turn public mode on |
+| `{"action": "private"}` | Turn public mode off |
+
+[`scheduler.md`](../content/contrib/scheduler.md) covers the details, such as
+what cancels a delayed wake.
+
+### `GET /state`
+
+Returns both modes and what's on the board. It takes the `state` secret.
 
 ```json
 {
   "modes": { "quiet": false, "public": false },
   "source": "board",
-  "grid": [[8, 0, 0], ...],
-  "rendered": "HELLO          ",
-  "timestamp": "2026-06-14T09:30:00-07:00"
+  "grid": [[8, 5, 12, 12, 15, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0], ...],
+  "rendered": "HELLO          \n...",
+  "timestamp": "2026-06-14T09:30:00.123456-07:00"
 }
 ```
 
-- `modes` is always present — the primary payload for the HomeKit switches.
-- `source` is `board` (last grid sent), `virtual` (quiet-mode buffer), or `empty`.
-- `grid`/`rendered`/`timestamp` are `null` when no content is known.
-- `?refresh=true` forces an authoritative fetch from the Vestaboard API (rate-limited).
+| Field | Meaning |
+|---|---|
+| `modes` | Always there |
+| `source` | `board`: the last message sent. `virtual`: the message waiting while the board is quiet. `empty`: nothing yet, such as just after a restart. |
+| `grid` | [Character codes](https://docs.vestaboard.com/docs/charactercodes), one list per row |
+| `rendered` | The same as text, one character per tile and one line per row. A color square is its letter, such as `R`. |
+| `timestamp` | When that message was sent or fetched. For `virtual`, the time of the request. |
 
-### Optional push (`[homebridge]`)
+`grid`, `rendered` and `timestamp` are `null` when `source` is `empty`.
 
-When `[homebridge]` is configured, each **real** quiet/public transition fires:
+Add `?refresh=true` to ask Vestaboard what's on the board instead of using the
+last message sent. Don't call it often, since it counts against Vestaboard's
+limits. If it fails, you get the last message sent and `"refresh_error": true`.
+While the board is quiet, `refresh` does nothing.
+
+### Push
+
+With `[homebridge]` set, every real change of mode sends this to `url`:
 
 ```
 POST <url>
 X-Webhook-Secret: <secret>
 
-{"characteristic": "quiet"｜"public", "value": true｜false}
+{"characteristic": "quiet", "value": true}
 ```
 
-A delayed wake (`{"action": "wake", "delay": N}`) is not a transition until it
-fires: `GET /state` keeps reporting `quiet: true` during the delay, and the
-push goes out when the board actually wakes.
-
-The request runs on a background thread with a short timeout; a HomeBridge
-outage is logged and never blocks toggling. Without push, a HomeBridge switch
-still stays in sync by polling `GET /state` on its pull interval — set a slow
-interval (e.g. 5 minutes) when push is enabled, as a self-healing safety net.
-
-```toml
-[homebridge]
-url = "http://homebridge.local:51828/"
-secret = "<plaintext printed once in the Homebridge log>"
-```
-
-- **`url`** points at the plugin's push listener: `http://<homebridge-host>:<port>/`.
-  The `<port>` must match the plugin's `pushPort`. The **path is ignored** — the
-  plugin accepts a `POST` on any path of that port, so a bare `/` is fine.
-- **`secret`** is required for the companion plugin: it auto-generates a push
-  secret and prints the plaintext in the Homebridge log once (storing only a
-  hash). Copy that value here. The plugin verifies every push against it, so an
-  absent or mismatched secret yields `401` and the push is dropped (polling
-  still keeps state correct).
-
----
-
-## Recommended: the companion plugin (single "Vestaboard" device)
-
-The companion plugin [`homebridge-e-note-ion`](https://github.com/JasonPuglisi/homebridge-e-note-ion)
-(separate repo) publishes a **single "Vestaboard" accessory** exposing both the
-**Quiet** and **Public** switches together, consuming `GET /state` (poll) and the
-push notifications above (instant). This is the only way to group both toggles
-under one Home device — generic HTTP plugins create one accessory per switch.
-
-> **Note:** with two same-type switches on one accessory, Apple's Home app may
-> still render two tiles, but they stay grouped under the one "Vestaboard"
-> accessory (shared device info, moved between rooms as a unit).
-
----
-
-## Alternative: off-the-shelf `homebridge-http-webhooks`
-
-If you don't want the companion plugin, [`homebridge-http-webhooks`](https://www.npmjs.com/package/homebridge-http-webhooks)
-works today — at the cost of **two separate switch tiles** (no single grouped
-device). Define two switches, point their on/off URLs at `POST /webhook/scheduler`,
-and enable push by setting `[homebridge].url` to the plugin's webhook listener so
-state stays in sync. Consult the plugin's README for the exact `config.json`
-shape, which changes between versions.
-
----
-
-## Networking
-
-HomeBridge usually runs on the same LAN (often the same host, e.g. Unraid), so
-**plain HTTP to the webhook port is fine** — the secret never leaves your
-network. TLS is only required for senders outside your LAN; see
-[`docs/webhook-reverse-proxy.md`](webhook-reverse-proxy.md).
+`characteristic` is `quiet` or `public`, and `value` is `true` or `false`.
+Setting a mode it's already in sends nothing. A delayed wake counts when the
+board actually wakes: until then, `GET /state` still says `"quiet": true`.
