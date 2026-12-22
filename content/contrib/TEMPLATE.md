@@ -1,29 +1,23 @@
 # <name>.json
 
-One-sentence description. Category (e.g. Logistics) — schedule summary.
+What it shows and when, in one or two sentences.
 
-## Schedule
-
-**Cron:** `0 8 * * *` — fires daily at 08:00.
-**Hold:** 600 s | **Timeout:** 1800 s | **Priority:** 5 (Logistics)
-
-Slot context: fires in the `:00` slot alongside `weather` (pri 5, 600 s hold);
-combined budget is 1200 s, well within the 1800 s ceiling.
-
-To override schedule fields without editing this file:
-
-```toml
-[<name>.schedules.<template_name>]
-cron = "0 9 * * *"
-hold = 300
-timeout = 900
-priority = 6
-disabled = true   # skip this template entirely
 ```
+[G] EXAMPLE
+WHAT THE BOARD
+LOOKS LIKE
+```
+
+## Requirements
+
+Accounts, subscriptions, hardware or network access someone needs first. Leave
+this section out if there are none.
 
 ## Configuration
 
-Add the following to your `config.toml`:
+Add `<name>` to `[scheduler].content_enabled`
+([how the filter works](../README.md#content-filter-content_enabled)), add this
+to `config.toml`, and restart:
 
 ```toml
 [<name>]
@@ -32,13 +26,27 @@ key_name = "value"
 
 | Key | Required | Description |
 |---|---|---|
-| `key_name` | Yes/No | What it does |
+| `key_name` | Yes | What it is and where to get it |
+| `other_key` | No | What it changes. Default: `value` |
+
+Follow with setup steps that need more than a table cell: creating an app,
+signing in, pointing a webhook at the board.
+
+## Display
+
+What each row means, and what shows when there's nothing to report.
+
+## Schedule
+
+| Template | Runs | Hold | Timeout | Priority | Public mode |
+|---|---|---|---|---|---|
+| `<template>` | Daily at 08:00 (`0 8 * * *`) | 600 s | 1800 s | 5 | Shown |
+
+Change any of these with a
+[schedule override](../README.md#schedule-overrides). Add only what's specific
+to this integration, such as how it behaves next to other content.
 
 ## Keeping data current
 
-### <Data type>
-
-Authoritative source: <URL>
-
-Instructions for verifying and updating any hardcoded lists (station codes,
-destination names, API endpoint changes, etc.).
+What can go stale (hardcoded codes, tokens, API versions), where the
+authoritative source is, and what to update.

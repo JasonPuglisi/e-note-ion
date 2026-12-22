@@ -1,58 +1,53 @@
 # calendar.json
 
-Today's calendar events, updated every half-hour. Shows timed events (sorted
-soonest first) then all-day events. Supports multiple calendars with optional
-per-calendar color squares. Logistics — fires every 30 minutes.
+What's left on today's calendar, every hour. Reads public or secret `.ics` links,
+private iCloud calendars, or both.
 
-Both modes can be active simultaneously — events from ICS feeds and CalDAV
-are merged and sorted together.
-
-- **ICS mode**: public or secret-address `.ics` feeds (Google Calendar, iCloud
-  public link, any provider). No authentication required.
-- **CalDAV mode**: private iCloud calendars via app-specific password.
-
-## Schedule
-
-**Cron:** `30 * * * *` — fires every hour at `:30`.
-**Hold:** 300 s | **Timeout:** 1800 s | **Priority:** 5 (Logistics)
-
-`calendar` anchors every `:30` slot. The only other template that regularly
-shares `:30` is `discogs.morning_spin` (daily at 8:30, pri 5, 600 s) —
-combined budget 900 s, well within the 1800 s ceiling. The 1800 s timeout
-ensures `calendar` survives queuing behind any priority-9 personal-tier content
-that wins the 8:00 slot before rolling into 8:30.
-
-To override schedule fields without editing this file:
-
-```toml
-[calendar.schedules.today]
-hold = 600
-priority = 6
-disabled = true  # skip entirely
 ```
+TODAY
+[B] 30M STANDUP
+[G] RENT DUE
+```
+
+Calendar events can also turn other templates on and off; see
+[calendar-driven gating](../../README.md#calendar-driven-gating).
 
 ## Configuration
 
-### ICS mode
+Add `calendar` to `[scheduler].content_enabled`
+([how the filter works](../README.md#content-filter-content_enabled)), add one or
+both of the setups below to `config.toml`, and restart.
+
+### Calendar links (Google, iCloud public, others)
 
 ```toml
 [calendar]
-urls = [
-  "https://calendar.google.com/calendar/ical/.../basic.ics",
-]
-# colors = ["B", "G"]
+urls = ["https://calendar.google.com/calendar/ical/.../basic.ics"]
+# colors = ["B"]
 ```
 
 | Key | Required | Description |
 |---|---|---|
-| `urls` | Yes | One or more public `.ics` URLs. Google: Settings → calendar → "Secret address in iCal format". iCloud: share → enable "Public Calendar" → copy link (replace `webcal://` with `https://`). |
-| `colors` | No | Vestaboard color letter per URL, parallel to `urls`. Options: `R` `O` `Y` `G` `B` `V` `W` `K`. iCloud feeds include the calendar color automatically — omit `colors` to use it. |
+| `urls` | Yes | One or more `https://` links to `.ics` feeds |
+| `colors` | No | One color letter per URL, in the same order: `R` `O` `Y` `G` `B` `V` `W` `K` |
 
-iCloud public feeds include `X-APPLE-CALENDAR-COLOR` in the feed itself, so
-the calendar's color is auto-detected with no config. Google feeds include no
-color; assign one via `colors` or omit for no color prefix.
+- **Google:** on a computer, open **Settings**, pick the calendar under
+  **Settings for my calendars**, then **Integrate calendar** → **Secret address
+  in iCal format**
+  ([Google's steps](https://support.google.com/calendar/answer/37648)). If it's
+  missing on a work or school account, your admin may have turned sharing off.
+- **iCloud:** in Calendar on iPhone, tap the info button beside the calendar,
+  turn on **Public Calendar**, then use **Share Link** to copy it
+  ([Apple's steps](https://support.apple.com/guide/iphone/share-icloud-calendars-iph7613c4fb/ios)).
+  Replace `webcal://` with `https://`.
 
-### CalDAV mode (private iCloud)
+Anyone with one of these links can read the calendar, so treat it like a
+password.
+
+iCloud links carry the calendar's color. Google's don't: set `colors`, or events
+show without a square.
+
+### Private iCloud calendars (CalDAV)
 
 ```toml
 [calendar]
@@ -64,59 +59,48 @@ password = "xxxx-xxxx-xxxx-xxxx"
 
 | Key | Required | Description |
 |---|---|---|
-| `caldav_url` | Yes | CalDAV server URL. iCloud: `https://caldav.icloud.com/` |
-| `username` | Yes | Apple ID email address |
-| `password` | Yes | App-specific password. Generate at https://appleid.apple.com → Security → App-Specific Passwords. Required when your Apple ID has two-factor authentication. |
-| `calendar_names` | No | List of calendar names to include. Default: all calendars. Order controls tie-breaking when two events start at the same time. |
+| `caldav_url` | Yes | `https://caldav.icloud.com/` |
+| `username` | Yes | Apple Account email address |
+| `password` | Yes | App-specific password, not your Apple Account password. Create one at https://account.apple.com → **Sign-In and Security** → **App-Specific Passwords** (needs two-factor authentication) |
+| `calendar_names` | No | Calendars to include. Default: all. The order breaks ties between events that start together |
 
-Calendar colors are read automatically from each calendar's CalDAV properties
-(`apple:calendar-color`) and mapped to the nearest Vestaboard color tag.
+Colors come from the calendars themselves. Google Calendar can't be used this
+way because it requires OAuth; use its secret link instead.
 
-> **Note on Google CalDAV:** Google requires OAuth 2.0 for CalDAV — use
-> the ICS secret-address URL for Google Calendar instead.
+To use both setups, put all the keys in one `[calendar]` section. When events
+start together, those from links come first.
 
-### Both modes together
+## Display
 
-```toml
-[calendar]
-urls = ["https://calendar.google.com/calendar/ical/.../basic.ics"]
-colors = ["B"]
-caldav_url = "https://caldav.icloud.com/"
-username = "you@icloud.com"
-password = "xxxx-xxxx-xxxx-xxxx"
-```
+Timed events come first, soonest at the top, then all-day events alphabetically.
+Each gets one row, and `...` marks a title that was cut. A Note fits 2 events and
+a Flagship 5. Events that have ended, are cancelled or have no title are left
+out, and the template is skipped when nothing is left today.
 
-Events from all sources are merged and sorted together. ICS events sort before
-CalDAV events when start times tie.
+| Prefix | Meaning |
+|---|---|
+| `NOW` | In progress, or starting within 2.5 minutes |
+| `30M` | Minutes until it starts, to the nearest 5 |
+| `2H` | Hours until it starts, to the nearest hour (from 57.5 minutes) |
+| none | All-day event |
 
-## Color mapping
+The square is the board color closest in hue to the calendar's color.
 
-When a calendar color is present (auto-detected or configured), each event
-line is prefixed with the corresponding Vestaboard color square:
+## Schedule
 
-```
-[B] 30M TEAM MEETING
-[G] PROJECT DEADLINE
-```
+| Template | Runs | Hold | Timeout | Priority | Public mode |
+|---|---|---|---|---|---|
+| `today` | Hourly at :30 (`30 * * * *`) | 300 s | 1800 s | 5 | Hidden |
 
-Timed events show a relative-time bucket instead of an absolute clock time:
-`NOW` for in-progress or imminent events (within 2.5 minutes), `{N}M` for
-events less than an hour away (rounded to the nearest 5 minutes), and `{N}H`
-for events an hour or more away (rounded to the nearest hour). All-day events
-have no time prefix.
-
-The nearest Vestaboard color is chosen by Euclidean distance in RGB space from
-the calendar's hex color value.
+Change any of these with a
+[schedule override](../README.md#schedule-overrides).
 
 ## Keeping data current
 
-### iCloud `.ics` URLs
-
-If you re-share or disable public sharing on an iCloud calendar, the URL
-changes. Update `urls` in `config.toml` with the new link.
-
-### CalDAV
-
-App-specific passwords do not expire but can be revoked at
-https://appleid.apple.com → Security → App-Specific Passwords. If the
-password is revoked, generate a new one and update `config.toml`.
+- **Calendar links** are cached for 30 minutes. If you reset a Google secret
+  address or re-share an iCloud calendar, update `urls`.
+- **iCloud calendars** are listed once at startup. Restart after adding,
+  renaming or recoloring one.
+- Changing your Apple Account password
+  [revokes every app-specific password](https://support.apple.com/en-us/102654).
+  Create a new one and update `config.toml`.

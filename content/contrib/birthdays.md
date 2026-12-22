@@ -1,99 +1,79 @@
 # birthdays.json
 
-Two birthday templates, both requiring iCloud CardDAV:
+Birthdays from iCloud Contacts: a daily list of upcoming ones, and a greeting
+that holds the board for an hour on your own.
 
-- **`today`** — upcoming birthdays from contacts, shown once daily at 9am.
-  Social — priority 6.
-- **`self`** — prominent happy birthday display on the board owner's own
-  birthday, shown at 8am (priority 9). The owner is suppressed from the
-  `today` list — their birthday is shown exclusively via `self`. Personal —
-  priority 9.
-
-Omit `carddav_url` from `[calendar]` to disable both templates entirely.
-
-## Schedule
-
-### `today` — other birthdays
-
-**Cron:** `0 9 * * *` — fires daily at 09:00.
-**Hold:** 600 s | **Timeout:** 3600 s | **Priority:** 6 (Social)
-
-Fires in the `9:00` slot alongside `weather` (pri 5, 600 s) — combined
-budget 1200 s. At priority 6 `today` queues behind weather but shows before
-any lower-priority templates. No-op when no contacts have a birthday today.
-
-### `self` — your birthday
-
-**Cron:** `0 8 * * *` — fires daily at 08:00.
-**Hold:** 3600 s | **Timeout:** 7200 s | **Priority:** 9 (Personal)
-
-No-op on non-birthday days (integration returns early). On your birthday,
-`self` wins the 8:00 queue at priority 9 and holds the display for 1 h. This
-intentionally causes lower-priority same-slot templates (Trakt calendar,
-timeout 1800 s) to expire — on your birthday the display is yours. Priority-9
-personal-tier templates are excluded from the shared slot budget check.
-
-To override schedule fields without editing this file:
-
-```toml
-[birthdays.schedules.today]
-hold = 300
-priority = 5
-disabled = true   # skip entirely
-
-[birthdays.schedules.self]
-hold = 1800       # shorter birthday hold
+```
+❤️ BIRTHDAYS
+TODAY ADAM S
+FRI BRIANNA K
 ```
 
+```
+HAPPY BIRTHDAY
+YOURNAME! ❤️
+```
+
+## Requirements
+
+- An iCloud account whose contacts have birthdays filled in.
+- For your own birthday: a "My Card" in iCloud Contacts with your birthday on it.
+  This relies on an Apple extension, so other CardDAV servers can't show it.
+
+Google isn't supported yet
+([#393](https://github.com/JasonPuglisi/e-note-ion/issues/393)).
+
 ## Configuration
+
+Add `birthdays` to `[scheduler].content_enabled`
+([how the filter works](../README.md#content-filter-content_enabled)), add this
+to `config.toml`, and restart. The settings live in `[calendar]` and share a
+login with [private iCloud calendars](calendar.md):
 
 ```toml
 [calendar]
 carddav_url = "https://contacts.icloud.com/"
 username = "you@icloud.com"
 password = "xxxx-xxxx-xxxx-xxxx"
-# birthdays_lookahead_days = 7
 ```
 
 | Key | Required | Description |
 |---|---|---|
-| `carddav_url` | Yes | CardDAV server URL. iCloud: `https://contacts.icloud.com/` |
-| `username` | Yes | Apple ID email address (shared with CalDAV mode if both are enabled) |
-| `password` | Yes | App-specific password. Generate at https://appleid.apple.com → Security → App-Specific Passwords. |
-| `birthdays_lookahead_days` | No | How many days ahead to show birthdays in `today`. Default: `7`. |
+| `carddav_url` | Yes | `https://contacts.icloud.com/` |
+| `username` | Yes | Apple Account email address |
+| `password` | Yes | App-specific password, not your Apple Account password. Create one at https://account.apple.com → **Sign-In and Security** → **App-Specific Passwords** (needs two-factor authentication) |
+| `birthdays_lookahead_days` | No | How many days ahead `today` looks. Default: `7` |
 
-The `username` and `password` keys are shared with CalDAV calendar mode — if
-both are configured under `[calendar]`, one set of credentials serves both.
+## Display
 
-The `self` template requires iCloud CardDAV specifically — it uses Apple's
-CalendarServer me-card extension (`{http://calendarserver.org/ns/}me-card`)
-to identify the board owner. See issue #393 for planned Google support.
+**`today`** lists one birthday per line: `TODAY` or a weekday, then the name.
+Soonest first, then alphabetical. Names are a first name and last initial, or the
+contact's nickname if iCloud sends one. It's skipped when nobody has a
+birthday in the lookahead window. Your own birthday is left out.
 
-## Display format
+**`self`** shows only on your birthday. If your name fills the row, the heart
+wraps to row 3.
 
-**`today` template:**
-```
-❤️ BIRTHDAYS
-ADAM TODAY
-BRIANNA FRI
-```
+February 29 birthdays don't show in non-leap years.
 
-Each line shows the contact's first name and either `TODAY` or a 3-letter
-weekday abbreviation (`MON`–`SUN`). Lines are sorted: today first, then
-ascending days ahead, then alphabetically by name.
+## Schedule
 
-**`self` template:**
-```
-HAPPY BIRTHDAY
-YOURNAME! ❤️
-```
+| Template | Runs | Hold | Timeout | Priority | Public mode |
+|---|---|---|---|---|---|
+| `today` | Daily at 09:00 (`0 9 * * *`) | 600 s | 3600 s | 6 | Hidden |
+| `self` | Daily at 08:00 (`0 8 * * *`) | 3600 s | 7200 s | 9 | Hidden |
 
-On the Note (3×15), both lines fit for most first names. If your name and `!`
-fill the full row, `❤️` wraps to row 3.
+Change any of these with a
+[schedule override](../README.md#schedule-overrides).
+
+On your birthday, `self` keeps the board from 08:00 to 09:00. Other 08:00
+content with a shorter timeout, such as the Trakt calendar, is dropped that day.
 
 ## Keeping data current
 
-Birthdays are read live from iCloud Contacts — no hardcoded data to maintain.
-App-specific passwords do not expire but can be revoked at
-https://appleid.apple.com → Security → App-Specific Passwords. If the
-password is revoked, generate a new one and update `config.toml`.
+Contacts are cached for 24 hours, so a new or changed birthday can take a day to
+appear. Restart to pick it up sooner.
+
+Changing your Apple Account password
+[revokes every app-specific password](https://support.apple.com/en-us/102654).
+Create a new one and update `config.toml`.

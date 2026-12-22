@@ -1,36 +1,22 @@
 # uptimerobot.json
 
-Service outage alerts from UptimeRobot. Logistics — polls every 5 minutes,
-displays only when a monitor is down.
+An alert when one of your UptimeRobot monitors goes down. Nothing shows while
+everything is up.
 
-## Schedule
-
-### `status` — outage alert
-
-**Cron:** `*/5 * * * *` — fires every 5 minutes.
-**Hold:** 300 s | **Timeout:** 120 s | **Priority:** 8 (Logistics)
-**Refresh:** 60 s — elapsed downtime updates every minute while on-screen.
-
-No-op when all monitors are up — the template is silently skipped via
-`IntegrationDataUnavailableError`. During an outage, the display refreshes
-every 60 s (duration ticks up), and the next cron fire re-enqueues with
-priority 8 so outages stay prominent.
-
-To override schedule fields without editing this file:
-
-```toml
-[uptimerobot.schedules.status]
-cron = "*/3 * * * *"
-hold = 180
-timeout = 60
-priority = 9
-refresh_interval = 30
-disabled = true   # skip this template entirely
 ```
+[R] OUTAGE
+API.EXAMPLE.COM
+DOWN 15 MINUTES
+```
+
+It can also tell you when e-note-ion itself has a problem; see
+[health alerts](../../docs/health-alerts.md#uptimerobot-shows-the-alert-on-the-board).
 
 ## Configuration
 
-Add the following to your `config.toml`:
+Add `uptimerobot` to `[scheduler].content_enabled`
+([how the filter works](../README.md#content-filter-content_enabled)), add this
+to `config.toml`, and restart:
 
 ```toml
 [uptimerobot]
@@ -39,85 +25,36 @@ api_key = "your-uptimerobot-api-key"
 
 | Key | Required | Description |
 |---|---|---|
-| `api_key` | Yes | UptimeRobot API key — Main API Key or Monitor-Specific API Key from [My Settings](https://dashboard.uptimerobot.com/integrations) |
+| `api_key` | Yes | From [**Integrations & API** → **API**](https://dashboard.uptimerobot.com/integrations). Use the read-only key. The main key also works but can change your account; a monitor-specific key covers one monitor |
 
-The free plan supports up to 50 monitors and 10 API requests per minute.
-With the default 5-minute cron and 60-second refresh, API usage stays well
-within the free tier limit.
+The free plan is enough. Only the first 50 monitors on the account are checked.
 
-## Self-monitoring
+## Display
 
-`/health` is a valid monitor target — e-note-ion can watch itself and put the
-result on its own board. The endpoint returns HTTP 503 whenever an integration
-is degraded, overdue, or erroring, so a plain HTTP(s) monitor pointed at:
+- **Row 2** is the monitor's name in UptimeRobot, cut with `...` if it's too long.
+  If several are down, it's the one that went down first.
+- **Row 3** is how long it's been down, rounded down: by the minute up to 10
+  minutes, then to 5 minutes, then to whole hours and days.
 
-```
-https://<your-host>/health?secret=<your-health-credential>
-```
+Paused monitors are ignored.
 
-turns a broken integration into a board-visible outage through this template.
-Keep the monitor's friendly name short — it becomes row 2, truncated to the
-board width.
+## Schedule
 
-Two caveats: `/health` has to be reachable from the internet (see
-[`docs/webhook-reverse-proxy.md`](../../docs/webhook-reverse-proxy.md)), and
-UptimeRobot only sees the status code, so the board reports that something is
-unhealthy rather than which integration broke. Full setup, credential handling,
-and the alternative outbound push are covered in
-[`docs/health-alerts.md`](../../docs/health-alerts.md).
+| Template | Runs | Hold | Timeout | Priority | Public mode |
+|---|---|---|---|---|---|
+| `status` | Every 5 minutes (`*/5 * * * *`) | 300 s | 120 s | 8 | Hidden |
 
-## Display format
+The alert refreshes every 60 s while showing. Change any of these with a
+[schedule override](../README.md#schedule-overrides).
 
-**Outage (one or more monitors down):**
-```
-[R] OUTAGE
-API.EXAMPLE.COM
-DOWN 15 MINUTES
-```
-
-- Row 1: `[R]` red square + `OUTAGE`
-- Row 2: Friendly name of the monitor whose outage started earliest
-  (truncated with ellipsis if needed)
-- Row 3: Elapsed downtime, sourced from the UptimeRobot API's latest down
-  log so it reflects the true outage start (survives restarts)
-
-Duration formatting uses a single unit, rounded down, with coarser steps as
-the outage ages — keeps the display readable and reduces flap updates:
-
-| Elapsed | Output |
-|---|---|
-| `< 60 s` | `0 MINUTES` |
-| `1–9 min` | `N MINUTE` / `N MINUTES` (per-minute) |
-| `10–59 min` | `N MINUTES` rounded down to nearest 5 |
-| `1–23 hr` | `N HOUR` / `N HOURS` |
-| `≥ 24 hr` | `N DAY` / `N DAYS` |
-
-When all monitors recover, the template is silently skipped and normal
-content resumes on the next cycle.
-
-## API details
-
-**Endpoint:** `POST https://api.uptimerobot.com/v2/getMonitors` with
-`logs=1, logs_limit=1` so the latest log entry per monitor (used to derive
-true outage start) is included.
-**Auth:** API key sent as a form parameter in the POST body.
-**Rate limit:** 10 req/min (free plan); 5000 req/min (Pro plan).
-
-**Monitor status codes used:**
-
-| Code | Meaning | Action |
-|---|---|---|
-| 2 | Up | No display (all-up → skip) |
-| 8 | Seems down | Treated as down |
-| 9 | Down | Treated as down |
-| 0, 1 | Paused / Not checked | Ignored |
+During an outage, the alert has the board most of the time. After it recovers,
+the card stays until its hold ends and something else shows.
 
 ## Keeping data current
 
-### UptimeRobot API
+The integration calls `getMonitors` in UptimeRobot's
+[v2 API](https://uptimerobot.com/api/legacy/), which UptimeRobot no longer
+updates; it recommends [v3](https://uptimerobot.com/api/v3/). Monitor statuses 8
+(seems down) and 9 (down) count as an outage.
 
-Authoritative source: [UptimeRobot API documentation](https://uptimerobot.com/api/)
-
-The integration uses the `/getMonitors` endpoint which has been stable across
-API versions. Monitor status codes (0, 1, 2, 8, 9) are part of the core API
-contract. Verify after major UptimeRobot platform updates.
+The free plan allows 10 requests a minute. The default schedule uses about one.
