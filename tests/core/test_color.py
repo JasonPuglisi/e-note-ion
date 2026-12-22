@@ -1,4 +1,5 @@
 import io
+from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import requests
@@ -368,3 +369,14 @@ def test_byte_cap_has_real_headroom_over_observed_cover_art() -> None:
   Measured against a real Discogs collection: median 90 KB, largest 153 KB.
   """
   assert color_mod._MAX_IMAGE_BYTES >= 4 * 1024 * 1024
+
+
+def test_image_math_is_not_used() -> None:
+  """pip-audit ignores CVE-2026-137940 only because nothing here uses ImageMath.
+
+  Delete this along with the exception in .pre-commit-config.yaml.
+  """
+  root = Path(__file__).parents[2]
+  sources = [*root.glob('*.py'), *(root / 'integrations').glob('*.py')]
+  assert sources
+  assert not [p.name for p in sources if 'ImageMath' in p.read_text()]
