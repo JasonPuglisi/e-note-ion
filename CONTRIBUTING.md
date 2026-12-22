@@ -1,49 +1,60 @@
 # Contributing to e-note-ion
 
-Thanks for your interest. This is a personal project with a small scope, so
-contributions are welcome but selective.
+Thanks for your interest. This is a small personal project, so contributions are
+welcome but selective.
 
 ## Filing issues
 
-Before opening an issue, check for duplicates in the [issue tracker][issues].
+Check the [issue tracker][issues] for duplicates first, then include:
 
-Include:
-- What you expected vs. what happened (for bugs)
-- Your board model (Note or Flagship), Python version, and deployment method
-- Relevant config (redact any API keys)
+- for a bug, what you expected and what happened
+- your board (Note or Flagship), app version, and how you run it (Docker,
+  Unraid, PyPI or source)
+- any relevant config, **with keys and secrets removed**
 
-Out-of-scope requests (e.g. support for other display hardware) will be closed
-with an explanation.
+Requests outside the project's scope, such as other display hardware, will be
+closed with an explanation.
+
+Report security problems privately instead: see [SECURITY.md](SECURITY.md).
 
 ## Pull requests
 
-Before writing code, open an issue so we can discuss whether the change fits
-the project. PRs without a linked issue may be closed.
+Open an issue before writing code, so we can agree that the change fits. PRs
+without a linked issue may be closed.
 
-Requirements for all PRs:
-- Tests for any new logic (`uv run pytest` must pass)
-- `uv run ruff check .` and `uv run ruff format --check .` clean
-- `uv run pyright` clean
-- No new secrets logged or exposed; all HTTP calls include `timeout=`
+Set up a clone (needs Python 3.14 or later and
+[uv](https://github.com/astral-sh/uv)):
 
-See [AGENTS.md](AGENTS.md) for code conventions, and the
-[`new-integration`](.agents/skills/new-integration/SKILL.md) guide if you're
-adding an integration.
+```bash
+uv sync
+uv run pre-commit install
+```
+
+Before you push, both of these need to pass:
+
+```bash
+uv run pre-commit run --all-files              # lint, format, types, security, CVEs, JSON
+uv run pytest --cov --cov-report=term-missing
+```
+
+Also:
+
+- Add tests for new logic, with HTTP mocked. The
+  [integration tests](README.md#integration-tests) call the real APIs.
+- Never log a secret, and set `timeout=` on every HTTP call.
+- Changes to the app need a version bump. [AGENTS.md](AGENTS.md) says which kind,
+  and has the code conventions.
+- Adding an integration? Follow the
+  [`new-integration`](.agents/skills/new-integration/SKILL.md) guide.
 
 ## Content contributions
 
-Personal display content lives in `content/user/` (git-ignored) and is never
-committed. If you want to share a content template with the community, add it
-to `content/contrib/` alongside a sidecar `.md` doc (use
-`content/contrib/TEMPLATE.md` as a starting point).
+Your own content lives in `content/user/`, which is git-ignored. To share a
+template with everyone, add its JSON file to `content/contrib/` with a setup
+guide next to it, starting from
+[`TEMPLATE.md`](content/contrib/TEMPLATE.md).
 
-See [`content/README.md`](content/README.md) for the JSON format reference and
-[`content/DESIGN.md`](content/DESIGN.md) for visual and layout conventions.
-
-## Security
-
-Do not report security issues through public GitHub issues. Use the
-[GitHub Security Advisory][advisory] instead.
+See [`content/README.md`](content/README.md) for the format and schedule, and
+[`content/DESIGN.md`](content/DESIGN.md) for layout, color and tone.
 
 [issues]: https://github.com/JasonPuglisi/e-note-ion/issues
-[advisory]: https://github.com/JasonPuglisi/e-note-ion/security/advisories/new

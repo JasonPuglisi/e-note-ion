@@ -1,88 +1,56 @@
 # ynab.json
 
-Net worth tracker from YNAB (You Need A Budget). Hobbies — fires once daily.
+Your net worth from YNAB and how it changed over the past month, once a day.
 
-## Schedule
-
-### `net_worth` — net worth and monthly change
-
-**Cron:** `15 11 * * *` — fires daily at 11:15.
-**Hold:** 300 s | **Timeout:** 3600 s | **Priority:** 3 (Hobbies)
-
-Private template. Fires in a solo `:15` slot with a 300 s hold budget — well
-within the 1800 s ceiling.
-
-To override schedule fields without editing this file:
-
-```toml
-[ynab.schedules.net_worth]
-cron = "15 8,20 * * *"  # check twice daily
-hold = 300
-timeout = 3600
-disabled = true           # skip entirely
+```
+[G] NET WORTH
+$124.8K
++2.6%
 ```
 
 ## Configuration
 
-Add the following to your `config.toml`:
+Add `ynab` to `[scheduler].content_enabled`
+([how the filter works](../README.md#content-filter-content_enabled)), add this
+to `config.toml`, and restart:
 
 ```toml
 [ynab]
 api_key = "your-personal-access-token"
-# budget_id = "your-budget-id"  # optional if you have only one budget
 ```
 
 | Key | Required | Description |
 |---|---|---|
-| `api_key` | Yes | Personal access token from YNAB Settings → Developer Settings |
-| `budget_id` | No | Budget UUID — auto-detected when you have one budget. Required when you have multiple. Find via the YNAB web app URL (`app.ynab.com/<budget_id>/budget`) |
+| `api_key` | Yes | Personal access token. In YNAB, open **Account Settings** → **Developer Settings** → **New Token**. It's shown only once |
+| `budget_id` | If you have more than one | Which budget (YNAB now calls it a plan) to use. It's in the web app's address: `app.ynab.com/<budget_id>/budget` |
 
-## Display format
+The token can read and change your YNAB data, so keep `config.toml` private.
 
-```
-[G] NET WORTH
-$124,832
-+2.6%
-```
+## Display
 
-- Header color is data-driven: `[G]` green when month-over-month delta is
-  non-negative, `[R]` red when negative (or when net worth itself is negative)
-- Net worth with commas for amounts under $10K; K/M/B suffix above that
-  ($50.5K, $1.2M) — one decimal, `.0` dropped
-- Percent change with `+`/`-` prefix
-- All amounts rounded to whole dollars (no cents)
+- **Square:** green if net worth is the same or higher than a month ago, red if
+  it's lower or below zero.
+- **Amount:** the total of all open accounts, including tracking accounts and
+  debts. Whole dollars under $10,000, then shortened: `$50.5K`, `$1.2M`. It
+  always uses `$`, whatever your currency.
+- **Change:** the total of all transactions since the same day last month, as a
+  percentage. It's `+$0` if net worth was zero then, and has the wrong sign if it
+  was below zero.
 
-## Net worth calculation
+If YNAB can't be reached, the last result is shown again, however old it is.
 
-Net worth = sum of `balance` across all non-closed, non-deleted accounts
-(on-budget and tracking). YNAB stores liabilities as negative balances, so a
-straight sum gives the correct number.
+## Schedule
 
-Monthly delta = sum of all non-deleted transaction `amount` values since the
-same calendar day one month ago (clamped to the last day of the prior month
-when today doesn't exist there — e.g. Mar 31 → Feb 28/29). Internal transfers
-cancel out (matching +/- entries).
+| Template | Runs | Hold | Timeout | Priority | Public mode |
+|---|---|---|---|---|---|
+| `net_worth` | Daily at 11:15 (`15 11 * * *`) | 300 s | 3600 s | 3 | Hidden |
 
-## API details
-
-**Auth:** `Authorization: Bearer <token>` with a personal access token.
-
-**Rate limit:** 200 requests per hour (rolling window). A daily cron with
-30-minute cache uses at most 2 requests per invocation — well within budget.
-
-**Endpoints:**
-- `GET /v1/budgets/{budget_id}/accounts` — all account balances (milliunits)
-- `GET /v1/budgets/{budget_id}/transactions?since_date=YYYY-MM-DD` —
-  transactions since the same calendar day one month ago, for delta calculation
-
-Amounts are in milliunits (1,000 milliunits = $1).
+Change any of these with a
+[schedule override](../README.md#schedule-overrides). Results are cached for 30
+minutes. YNAB allows 200 requests an hour, and each run uses two or three.
 
 ## Keeping data current
 
-### API changes
-
-Authoritative source: https://api.ynab.com
-
-YNAB recently rebranded "budgets" to "plans" in the app UI. The API v1 paths
-(`/budgets/`) remain supported. Monitor YNAB developer announcements for any
-endpoint deprecation.
+The integration uses the `/v1/budgets` endpoints. They still work, but
+[YNAB's API docs](https://api.ynab.com/) now cover only `/v1/plans`. If requests
+start failing, switch to those in `integrations/ynab.py`.

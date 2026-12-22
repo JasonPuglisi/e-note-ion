@@ -1,33 +1,22 @@
 # parcel.json
 
-Upcoming package delivery from Parcel (parcelapp.net). Logistics — fires
-twice daily showing the soonest active delivery.
+Your next delivery from [Parcel](https://parcel.app/), twice a day.
 
-## Schedule
-
-### `deliveries` — soonest active package
-
-**Cron:** `15 9,15 * * *` — fires at 09:15 and 15:15 daily.
-**Hold:** 600 s | **Timeout:** 1800 s | **Priority:** 5 (Logistics)
-
-Private template. Fires in the `:15` slot at hours that don't overlap with
-diving (07/12/16). Solo hold budget at both slots: 600 s — well within the
-1800 s ceiling. No `refresh_interval` — delivery status doesn't change
-minute-to-minute.
-
-To override schedule fields without editing this file:
-
-```toml
-[parcel.schedules.deliveries]
-cron = "15 8,12,18 * * *"  # check three times daily
-hold = 300
-timeout = 900
-disabled = true             # skip entirely
 ```
+[V] ON THE WAY
+NEW HEADPHONES
+TOMORROW
+```
+
+## Requirements
+
+Parcel Premium, $9.99 per year.
 
 ## Configuration
 
-Add the following to your `config.toml`:
+Add `parcel` to `[scheduler].content_enabled`
+([how the filter works](../README.md#content-filter-content_enabled)), add this
+to `config.toml`, and restart:
 
 ```toml
 [parcel]
@@ -36,76 +25,53 @@ api_key = "your-parcel-api-key"
 
 | Key | Required | Description |
 |---|---|---|
-| `api_key` | Yes | API key from web.parcelapp.net (requires Parcel Premium) |
+| `api_key` | Yes | Generate one at https://web.parcelapp.net |
 
-### Getting an API key
+## Display
 
-1. Subscribe to [Parcel Premium](https://parcelapp.net/) ($4.99/year)
-2. Sign in at [web.parcelapp.net](https://web.parcelapp.net)
-3. Generate an API key in your account settings
-4. Copy the key into your `config.toml`
+The delivery with the earliest expected date is shown. Ties go alphabetically by
+name, and deliveries without a date come last. The template is skipped when
+nothing is active.
 
-## Display format
+Row 1 is `ON THE WAY` for every active delivery, including ones waiting for
+pickup or not yet with the carrier. The square is the carrier:
 
-The template shows the soonest active delivery with a carrier-colored header:
-
-```
-[X] ON THE WAY
-PACKAGE NAME
-TOMORROW
-```
-
-### Carrier color mapping
-
-The header color square reflects the shipping carrier's brand:
-
-| Carrier | Code(s) | Color |
-|---|---|---|
-| USPS | `usps` | `[B]` blue |
-| UPS | `ups` | `[O]` orange |
-| FedEx | `fedex` | `[V]` violet |
-| DHL | `dhl` | `[Y]` yellow |
-| Amazon | `amzl*` (prefix) | `[B]` blue |
-| OnTrac | `ontrac`, `laser` | `[B]` blue |
-| All others | — | `[O]` orange (Parcel default) |
-
-### Detail line
-
-| Condition | Display |
+| Carrier | Color |
 |---|---|
-| Out for delivery (status 4) | `OUT FOR DELIVERY` |
-| Expected today | `TODAY` |
-| Expected tomorrow | `TOMORROW` |
-| Expected in N days | `IN N DAYS` |
-| No expected date | (blank) |
+| USPS | `[B]` blue |
+| UPS | `[O]` orange |
+| FedEx | `[V]` violet |
+| DHL | `[Y]` yellow |
+| Amazon (`amzl…` codes) | `[B]` blue |
+| OnTrac (`laser` code) | `[B]` blue |
+| All others | `[O]` orange |
 
-### Selection logic
+Row 3 is when to expect it:
 
-When multiple deliveries are active, the soonest `date_expected` is shown.
-Ties are broken alphabetically by package name. No active deliveries → the
-template is silently skipped.
+| Shown | Meaning |
+|---|---|
+| `DELIVERING` | Out for delivery |
+| `TODAY` | Expected today, or overdue |
+| `TOMORROW`, `IN N DAYS` | Expected later |
+| blank | No expected date |
 
-## API details
+## Schedule
 
-**Endpoint:** `GET https://api.parcel.app/external/deliveries/?filter_mode=active`
-**Auth:** `api-key` header
-**Rate limit:** 20 requests/hour (server-cached responses)
+| Template | Runs | Hold | Timeout | Priority | Public mode |
+|---|---|---|---|---|---|
+| `deliveries` | Daily at 09:15 and 15:15 (`15 9,15 * * *`) | 600 s | 1800 s | 5 | Hidden |
 
-Active status codes used: 2 (in transit), 3 (pickup awaiting), 4 (out for
-delivery), 8 (information received).
+Change any of these with a
+[schedule override](../README.md#schedule-overrides). Parcel allows 20 requests
+an hour. Results are cached for 30 minutes, so checking more often doesn't help.
+
+If Parcel can't be reached, the last result is shown again, however old it is.
 
 ## Keeping data current
 
-### Carrier codes
-
-Authoritative source: https://api.parcel.app/external/supported_carriers.json
-
-The carrier color mapping in `integrations/parcel.py` covers major US carriers.
-If a new carrier becomes common (or an existing one is renamed), update the
-`_CARRIER_COLORS` dict and this table.
-
-### API changes
-
-Parcel does not maintain a public changelog. Monitor the API response format
-periodically — the integration parses `deliveries[].status_code`,
-`date_expected`, `carrier_code`, and `description` fields.
+- **Carriers:** colors are set in `_CARRIER_COLORS` in `integrations/parcel.py`,
+  using codes from https://api.parcel.app/external/supported_carriers.json.
+- **API:** https://parcel.app/help/api-view-deliveries.html. The integration
+  calls `/external/deliveries/?filter_mode=active` and treats status codes 2 (in
+  transit), 3 (awaiting pickup), 4 (out for delivery) and 8 (info received) as
+  active.

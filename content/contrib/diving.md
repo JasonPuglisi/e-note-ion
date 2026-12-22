@@ -1,180 +1,147 @@
 # diving.json
 
-Two templates. Hobbies — fires three times daily (conditions) and once daily
-(last dive).
+Dive conditions three times a day, and a daily count of days since your last
+dive.
 
-- **conditions** — wave height, swell period, wind, and water temperature.
-  Shows at 7:15am, 12:15pm, and 4:15pm for pre-dive planning. Color square
-  reflects subjective dive condition quality.
-- **last_dive** — days since your last dive. Shows daily at 10am when a dive
-  date has been recorded via webhook or set manually.
+```
+[G] WATER 58F
+SWELL 3FT 12S
+WIND 6KT NW
+```
 
-## Schedule
-
-### `conditions`
-
-**Cron:** `15 7,12,16 * * *` — fires at 07:15, 12:15, and 16:15 daily.
-**Hold:** 600 s | **Timeout:** 1800 s | **Priority:** 5 (Hobbies)
-**Refresh interval:** 1800 s (re-fetches ocean data every 30 min during hold)
-
-Fires in the dedicated `:15` slot, which has no other scheduled occupants.
-This avoids the `:00` weather slot entirely. Combined budget at `:15` is
-600 s — the full slot budget is available.
-
-### `last_dive`
-
-**Cron:** `0 10 * * *` — fires daily at 10:00.
-**Hold:** 300 s | **Timeout:** 3600 s | **Priority:** 3 (Hobbies)
-
-Fires in the `10:00` slot alongside `weather` (pri 5, 600 s) — combined
-budget 900 s. At priority 3 it queues behind weather, showing after weather's
-10-minute hold. Skipped when no dive date has been recorded.
-
-To override schedule fields without editing this file:
-
-```toml
-[diving.schedules.conditions]
-cron = "15 8,13,17 * * *"  # shift to later windows
-hold = 300
-disabled = true             # skip entirely
-
-[diving.schedules.last_dive]
-priority = 4
-disabled = true
+```
+[B] SURFACED
+12 DAYS AGO
 ```
 
 ## Configuration
 
-Add the following to your `config.toml`:
+Add `diving` to `[scheduler].content_enabled`
+([how the filter works](../README.md#content-filter-content_enabled)), add a
+location to `config.toml`, and restart:
 
 ```toml
 [diving]
-# NDBC buoy station ID (recommended for US coastal sites — real measured data).
-# Find your nearest station at https://www.ndbc.noaa.gov/
-# Example: 46014 = Point Arena, CA
-ndbc_station_id = "46014"
-
-# Open-Meteo fallback: use these instead of ndbc_station_id for non-US sites
-# or locations without a nearby buoy.
-# WARNING: Open-Meteo's own docs warn that accuracy near complex coastlines
-# is limited (8 km grid resolution). Use NDBC where possible.
-# latitude = 36.6
-# longitude = -121.9
-
-# Unit system: "imperial" (ft, °F, default) or "metric" (m, °C).
-# units = "imperial"
-
-# Wind display unit: "knots" (default), "mph", or "kmh". Condition scoring
-# always uses knots internally — only the displayed wind value changes.
-# wind_units = "knots"
-
-# Date of the most recent dive — written by the webhook, or set manually.
-# Format: YYYY-MM-DD. The last_dive template shows once this is present.
-# last_dived_on = "2026-01-01"
+latitude = 36.6
+longitude = -121.9
 ```
+
+or a NOAA buoy, which measures conditions instead of modeling them:
+
+```toml
+[diving]
+ndbc_station_id = "46014"
+```
+
+> **Known problem:** with a buoy, the board shows the oldest reading in NOAA's
+> file, about 45 days old, instead of the newest. Use `latitude` and `longitude`
+> until this is fixed.
 
 | Key | Required | Description |
 |---|---|---|
-| `ndbc_station_id` | Yes (or lat/lon) | NDBC buoy station ID |
-| `latitude` | Yes (if no NDBC) | Decimal latitude for Open-Meteo fallback |
-| `longitude` | Yes (if no NDBC) | Decimal longitude for Open-Meteo fallback |
-| `units` | No | `"imperial"` (default) or `"metric"` |
-| `wind_units` | No | `"knots"` (default), `"mph"`, or `"kmh"` — display only |
-| `last_dived_on` | No | Most recent dive date (`YYYY-MM-DD`); written by webhook |
+| `latitude`, `longitude` | Unless you set a buoy | Decimal coordinates for [Open-Meteo](https://open-meteo.com/en/docs/marine-weather-api). Its wave models are coarse (5–25 km), so coastal accuracy is limited |
+| `ndbc_station_id` | Unless you set coordinates | Buoy ID from https://www.ndbc.noaa.gov/, e.g. `46014` (Point Arena, CA). Wins if both are set |
+| `units` | No | `"imperial"` (ft, °F, default) or `"metric"` (m, °C) |
+| `wind_units` | No | `"knots"` (default), `"mph"` or `"kmh"` |
+| `last_dived_on` | No | Date of your last dive, `"YYYY-MM-DD"`. The webhook below writes it. A manual edit needs a restart |
 
-## Webhook setup
+## Logging a dive
 
-The `last_dive` template is populated via `POST /webhook/diving`.
-A named credential (`diving`) is auto-generated on first scheduler
-startup — check the log for the plaintext secret to use in your iOS Shortcut.
+`POST /webhook/diving` saves the date of your last dive. The count shows at the
+next 10:00 run, not right away.
 
-**Payload:**
+1. Turn on the webhook listener and restart:
+
+   ```toml
+   [webhook]
+   bind = "0.0.0.0"  # accept connections from other devices and from Docker
+   ```
+
+2. Copy the secret from the log. The first start prints it once, after
+   `Webhook credential auto-generated for 'diving'`. To get a new one, delete
+   `[webhook.credentials.diving]` and restart.
+3. Make the endpoint reachable from your phone. See
+   [webhook TLS setup](../../docs/webhook-reverse-proxy.md).
+
+Send the secret in an `X-Webhook-Secret` header with this body:
+
 ```json
 {"dived_on": "2026-03-12"}
 ```
 
-The webhook only stores the date; the display fires on the daily 10am cron.
-To record a dive immediately without waiting, set `last_dived_on` manually in
-`config.toml`.
+The response is `200 Discarded` whether or not the date was saved, because
+nothing goes to the board. If the count doesn't change, look for `invalid
+dived_on` in the log.
 
-## iOS Shortcut
+### iOS Shortcut
 
-A one-tap Shortcut that sends today's date to the webhook. No prompts — tap it
-when you surface.
+Import `content/contrib/shortcuts/Log Vestaboard Dive.shortcut` and enter your
+webhook URL and secret. One tap then logs today's date. Its success message
+appears even if the board rejected the date.
 
-A pre-built template is available at
-`content/contrib/shortcuts/Log Vestaboard Dive.shortcut`. Import it and fill in
-the two import questions. To build manually:
+To build it yourself:
 
-**Build the Shortcut:**
+1. **Date**: Current Date.
+2. **Format Date**: Custom, `yyyy-MM-dd`. Name the result `dived_on`.
+3. **Text**: your webhook secret. Name the result `secret`.
+4. **Get Contents of URL**: `https://<your-webhook-url>/webhook/diving`
+   - Method: POST
+   - Header: `X-Webhook-Secret` = `secret`
+   - Body: JSON, with a Text key `dived_on` = `dived_on`
+5. Optional: **Show Alert** with a confirmation. The prebuilt one picks a random
+   line using **List** and **Get Item from List**.
+6. To share it without your details, open **ⓘ** → **Import Questions** and add
+   one for the URL and one for the secret text.
 
-1. Open Shortcuts → tap **+** → name it "Log Vestaboard Dive"
-2. Add **Date** → set to **Current Date**
-3. Add **Format Date** → Date: Current Date result from step 2, Format: **Custom**,
-   Custom Format: `yyyy-MM-dd`, Locale: default (rename output to `dived_on`
-   when wiring the next step)
-4. Add a **Text** action for the secret (this becomes an import question):
-   paste a placeholder; renamed to `secret` when wiring the next step
-5. Add **Get Contents of URL**:
-   - URL: `https://<your-webhook-url>/webhook/diving` (replaced by import question)
-   - Method: **POST**
-   - Headers: add `X-Webhook-Secret` → `secret` magic variable from step 4
-   - Body: **JSON** → add key `dived_on` (Type: Text) → `dived_on` magic variable
-     from step 3
-   - No `Content-Type` header needed — Shortcuts sets it automatically for JSON bodies
-6. Add **List** → 5 items:
-   `Logged! Time to decompress. 🤿`, `Surface interval started. 🫧`,
-   `Dive recorded! The flaps are flipping. 🌊`, `Logged to the board! 🐠`,
-   `Splashdown recorded. 💧`
-7. Add **Get Item from List** → Input: List from step 6, Item: **Random Item**;
-   rename output to `confirmation` when wiring the next step
-8. Add **Show Alert** → Message: `confirmation` magic variable from step 7;
-   untick Show Cancel Button; leave title blank
-9. Tap the **ⓘ** button → **Import Questions** → add two questions:
-   - Question: `Webhook URL`, Parameter: URL field of Get Contents of URL, Default: blank
-   - Question: `Webhook secret`, Parameter: the Text action from step 4, Default: blank
+## Display
 
-Share via iCloud link → import to your device and fill in the two import questions
-with your webhook URL and the plaintext secret from the scheduler log.
+**`conditions`** shows water temperature, wave height and period, then wind speed
+and direction. A missing reading shows as `--`.
 
-## Condition scoring
+The square is the worse of the two ratings below, and yellow if wave height or
+wind is missing:
 
-The header color square reflects subjective dive condition quality based on
-wave height and wind speed. The worst of the two determines the rating, with
-a period modifier that bumps marginal conditions to poor when waves are short
-and choppy (period / wave height < 1.5).
-
-| Color | Wave height | Wind speed |
+| Color | Wave height | Wind |
 |---|---|---|
-| 🟩 Green | ≤ 3 ft | ≤ 12 kt |
-| 🟨 Yellow | ≤ 5 ft | ≤ 20 kt |
-| 🟥 Red | > 5 ft | > 20 kt |
+| Green | Up to 3 ft | Up to 12 kt |
+| Yellow | Up to 5 ft | Up to 20 kt |
+| Red | Over 5 ft | Over 20 kt |
 
-Thresholds are based on recreational dive operator consensus: 3 ft is the
-beginner-friendly upper bound, 5 ft is the typical op-cancel zone, and 20 kt
-matches the NWS Small Craft Advisory lower bound. Conditions that are yellow
-by height and wind but have a period-to-height ratio below 1.5 are shown as
-red (e.g. 3 ft waves at 4s period). Yellow is shown when key data fields are
-unavailable.
+Short, choppy waves make it one step worse: green becomes yellow, and yellow
+becomes red. That happens when the period in seconds divided by the height in
+feet is under 1.5, e.g. 3 ft waves every 4 seconds.
+
+The limits come from common recreational practice: 3 ft is a comfortable maximum
+for beginners, operators often cancel around 5 ft, and 20 kt is about where Small
+Craft Advisories start.
+
+**`last_dive`** shows `TODAY`, `1 DAY AGO` or `N DAYS AGO`, counted in UTC. Until
+a date is saved it's skipped, with a warning in the log each day; set
+`disabled = true` for it if you don't want the count.
+
+## Schedule
+
+| Template | Runs | Hold | Timeout | Priority | Public mode |
+|---|---|---|---|---|---|
+| `conditions` | Daily at 07:15, 12:15 and 16:15 (`15 7,12,16 * * *`) | 600 s | 1800 s | 5 | Shown |
+| `last_dive` | Daily at 10:00 (`0 10 * * *`) | 300 s | 3600 s | 3 | Hidden |
+
+If nothing else needs the board, conditions stay up and update from data that's
+at most about an hour and a half old. If the source fails, the last readings
+stay.
+
+Change any of these with a
+[schedule override](../README.md#schedule-overrides).
 
 ## Keeping data current
 
-### NDBC stations
-
-NOAA adds and decommissions buoys over time. Verify your station is still
-active and reporting:
+NOAA adds and retires buoys. If yours stops reporting, pick another or switch to
+coordinates:
 
 - Station list: https://www.ndbc.noaa.gov/to_station.shtml
-- Station page (replace ID): https://www.ndbc.noaa.gov/station_page.php?station=46014
-- Realtime data file: https://www.ndbc.noaa.gov/data/realtime2/46014.txt
+- One station: https://www.ndbc.noaa.gov/station_page.php?station=46014
+- The file this reads: https://www.ndbc.noaa.gov/data/realtime2/46014.txt
 
-If a station stops reporting, check the NDBC station page for status. Nearby
-stations or the Open-Meteo fallback can substitute while a buoy is offline.
-
-### Open-Meteo Marine API
-
-Open-Meteo updates their model data continuously. No action required unless
-the API endpoint or variable names change:
-
-- Marine API docs: https://open-meteo.com/en/docs/marine-weather-api
-- Forecast API docs: https://open-meteo.com/en/docs
+If Open-Meteo renames a variable or endpoint, update `integrations/diving.py`
+from its [marine](https://open-meteo.com/en/docs/marine-weather-api) and
+[forecast](https://open-meteo.com/en/docs) docs.
