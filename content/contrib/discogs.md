@@ -1,32 +1,18 @@
 # discogs.json
 
-Daily vinyl suggestion from your Discogs collection. Picks a random record
-each morning at 8:30am and displays the album title and artist. Hobbies —
-fires once daily at 08:30.
+A random record from your Discogs collection to play each morning.
 
-## Schedule
-
-**Cron:** `30 8 * * *` — fires daily at 08:30.
-**Hold:** 600 s | **Timeout:** 3600 s | **Priority:** 5 (Hobbies)
-
-Fires in the `:30` slot alongside `calendar.today` (pri 5, 300 s hold) —
-combined budget 900 s, well within the 1800 s ceiling. Both are priority 5;
-`calendar` shows first (it fires every `:30`; `discogs` only at 8:30, so the
-scheduler processes `calendar` first). The 3600 s timeout gives `discogs`
-plenty of room to queue behind `calendar` and any earlier-slot spillover.
-
-To override schedule fields without editing this file:
-
-```toml
-[discogs.schedules.morning_spin]
-cron = "30 9 * * *"  # push to 9:30am if 8:30 is too early
-hold = 300
-disabled = true       # skip entirely
+```
+[B] MORNING SPIN
+KIND OF BLUE
+MILES DAVIS
 ```
 
 ## Configuration
 
-Add the following to your `config.toml`:
+Add `discogs` to `[scheduler].content_enabled`
+([how the filter works](../README.md#content-filter-content_enabled)), add this
+to `config.toml`, and restart:
 
 ```toml
 [discogs]
@@ -35,27 +21,33 @@ api_key = "your-discogs-personal-access-token"
 
 | Key | Required | Description |
 |---|---|---|
-| `token` | Yes | Personal access token (read-only). Generate at https://www.discogs.com/settings/developers |
-| `folder_id` | No | Collection folder ID (default: `0` = all releases) |
+| `api_key` | Yes | Personal access token from https://www.discogs.com/settings/developers |
+| `folder_id` | No | Collection folder to pick from. Default: `0`, the whole collection |
 
-Your Discogs username is resolved automatically from the token via
-`GET /oauth/identity` on first call and cached for the process lifetime —
-no username config key required.
+Your username is looked up from the token.
 
-The integration makes at most three API calls per fire (once daily): one
-identity lookup on first run (then cached), one to read the total collection
-size, and one to fetch the randomly selected record. Selection is uniformly
-random — every record in your collection has equal probability regardless of
-collection size.
+## Display
+
+- The square is the cover art's main color. It's yellow when there's no usable
+  cover, and white when the cover is mostly black.
+- Only the first artist is shown, under the name credited on that release.
+- A leading "The" is dropped from the album and artist.
+
+Every record is equally likely each day, so repeats happen.
+
+## Schedule
+
+| Template | Runs | Hold | Timeout | Priority | Public mode |
+|---|---|---|---|---|---|
+| `morning_spin` | Daily at 08:30 (`30 8 * * *`) | 600 s | 3600 s | 5 | Shown |
+
+Change any of these with a
+[schedule override](../README.md#schedule-overrides). It shares 08:30 with
+`calendar`, and the long timeout lets either one go first.
 
 ## Keeping data current
 
-### API
-
-Discogs API documentation: https://www.discogs.com/developers/
-
-The integration uses the collection releases endpoint
-(`GET /users/{username}/collection/folders/{folder_id}/releases`). If the
-API endpoint or response structure changes, update `_API_BASE` and the
-field access in `_format_artist`/`_format_album` in
-`integrations/discogs.py`.
+The API is documented at https://www.discogs.com/developers/. The integration
+uses `/oauth/identity` and
+`/users/{username}/collection/folders/{folder_id}/releases`. If either changes,
+update `integrations/discogs.py`.

@@ -69,7 +69,7 @@ The payload is untrusted. `WebhookMessage` in `scheduler.py` documents its field
 
 - **Something changed right now:** `interrupt=True`
 - **Playback, shown until it stops:** `indefinite=True`, with `hold` as the safety limit
-- **It stopped:** `interrupt_only=True`, which clears the board and shows nothing new
+- **It stopped:** `interrupt_only=True`, which ends the hold and shows nothing new
 - **Only the latest event matters:** `supersede_tag='<name>'`
 
 ## Before the PR

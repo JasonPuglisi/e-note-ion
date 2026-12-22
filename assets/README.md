@@ -2,9 +2,8 @@
 
 ## Social preview (`social-preview.png`)
 
-The GitHub repository social preview image was generated using
-[Claude](https://claude.ai) (Anthropic). The image was iteratively refined
-through several rounds of feedback. The final prompt used to produce it:
+The GitHub social preview image, made with [Claude](https://claude.ai) over
+several rounds of feedback. The final prompt:
 
 ```
 Generate a social media preview image at 1280×640 pixels for a GitHub
@@ -56,8 +55,7 @@ below.
 
 ## Icon (`icon.png`)
 
-The app icon was generated using [Claude](https://claude.ai) (Anthropic).
-The final prompt used:
+The app icon, also made with Claude. The final prompt:
 
 ```
 Generate a square app icon at 256×256 pixels for a project called

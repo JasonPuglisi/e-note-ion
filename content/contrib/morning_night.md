@@ -1,42 +1,66 @@
 # morning_night.json
 
-Good morning and good night messages. Good morning fires at 7:00 AM with a
-weather-based color visual. Good night fires at 9:00 PM with the current moon
-phase displayed as a visual grid. September 21st gets a special Earth, Wind &
-Fire themed morning message. Ambient — fires once daily at morning and night.
+A good morning with today's weather as a picture, and a good night with the
+current moon phase.
+
+```
+[K][K][O][O][O][K][K] GOOD
+[K][O][Y][Y][Y][O][K] MORNING
+[O][Y][Y][Y][Y][Y][O]
+```
+
+## Configuration
+
+Add `morning_night` to `[scheduler].content_enabled`
+([how the filter works](../README.md#content-filter-content_enabled)) and
+restart. It has no settings of its own.
+
+The morning picture uses the city from [`[weather]`](weather.md#configuration).
+You don't need the weather template turned on, but without a city the picture is
+always a sunrise.
+
+## Display
+
+**`good_morning`** is a 7×3 picture on the left:
+
+| Weather | Picture |
+|---|---|
+| Clear, mostly clear, or unavailable | Orange and yellow sunrise |
+| Partly cloudy | Sunrise with white clouds |
+| Overcast, fog | White cloud |
+| Drizzle, light rain or showers, freezing drizzle or rain | A few scattered blue squares |
+| Rain, showers, heavy drizzle | More scattered blue squares |
+| Snow | Scattered white squares |
+| Thunderstorm | Scattered red squares |
+
+Scattered pictures are different every day.
+
+**`good_morning_september`** replaces it on September 21:
+
+```
+DO YOU REMEMBER
+THE 21ST NIGHT
+OF SEPTEMBER
+```
+
+**`good_night`** is a 5×3 moon in white and black. It's lit on the right while
+waxing and on the left while waning, as seen from the northern hemisphere. A new
+moon is all black.
 
 ## Schedule
 
-### `good_morning`
+| Template | Runs | Hold | Timeout | Priority | Public mode |
+|---|---|---|---|---|---|
+| `good_morning` | Daily at 07:00 (`0 7 * * *`), except September 21 | 300 s | 3600 s | 4 | Shown |
+| `good_morning_september` | September 21 at 07:00 (`0 7 21 9 *`) | 300 s | 3600 s | 4 | Shown |
+| `good_night` | Daily at 21:00 (`0 21 * * *`) | 300 s | 3600 s | 4 | Shown |
 
-**Cron:** `0 7 * * *` — fires daily at 07:00.
-**Hold:** 300 s | **Timeout:** 3600 s | **Priority:** 4 (Ambient)
+Weather goes first at both times, so these usually show about 10 minutes past the
+hour.
 
-Fires in the `7:00` slot alongside `weather` (pri 5, 600 s) — combined budget
-900 s. Weather shows first (priority 5 > 4); `good_morning` follows for 5 min.
-The 3600 s timeout means `good_morning` survives even on BART weekday mornings
-where the commute window (07:00–09:00) fills the queue.
-
-### `good_morning_september`
-
-**Cron:** `0 7 21 9 *` — fires at 07:00 on September 21st only.
-**Hold:** 300 s | **Timeout:** 3600 s | **Priority:** 4 (Ambient)
-
-On September 21st, the morning integration raises `IntegrationDataUnavailableError`,
-so the integration-backed `good_morning` template is skipped. This static
-September variant is the sole morning message that day.
-
-### `good_night`
-
-**Cron:** `0 21 * * *` — fires daily at 21:00.
-**Hold:** 300 s | **Timeout:** 3600 s | **Priority:** 4 (Ambient)
-
-Fires in the `21:00` slot alongside `weather` (pri 5, 600 s) — combined
-budget 900 s. Weather shows first; the moon phase visual follows. Aim for
-`good_night` to be the last thing visible before quiet hours (default 21:45).
-
-**Align cron to your quiet hours.** The defaults (`0 7` and `0 21`) can be
-moved in `config.toml` without editing this file:
+Set the times to match when your board wakes and goes quiet, with a
+[schedule override](../README.md#schedule-overrides). Move both mornings
+together:
 
 ```toml
 [morning_night.schedules.good_morning]
@@ -49,40 +73,7 @@ cron = "15 6 21 9 *"
 cron = "30 21 * * *"
 ```
 
-## Morning weather visual
-
-The good morning template displays a 7×3 color grid on the left, with `GOOD`
-and `MORNING` anchored to the right on rows 1 and 2 — mirroring the good night
-layout. The visual adapts to current conditions:
-
-| Condition | Visual |
-|---|---|
-| Clear / mostly clear | Orange/yellow sunrise arc |
-| Partly cloudy | Sunrise arc with white cloud patches |
-| Overcast / fog | White cloud fill |
-| Light drizzle / rain | Sparse blue rain-drop columns |
-| Moderate–heavy rain | Denser blue rain columns |
-| Snow | White dot scatter on black |
-| Thunderstorm | Red fill with dark gaps |
-
-Weather data is fetched via the Open-Meteo API (same source as `weather.json`)
-and shares the weather integration's process-level forecast cache — at most one
-API call between them regardless of order.
-
-## Moon phase visual
-
-The good night template displays a 3×5 grid of white `[W]` and black `[K]`
-squares approximating the current moon shape. Waxing phases are right-lit,
-waning phases are left-lit (northern hemisphere convention). New Moon uses a
-hollow outline to remain visible against the dark board background.
-
-The moon grid occupies the left 5 columns across all 3 rows; `GOOD` and
-`NIGHT` anchor to the right on rows 1 and 2.
-
 ## Keeping data current
 
-### Moon phase algorithm
-
-The phase calculation uses a fixed reference epoch (new moon on
-2000-01-06 18:14 UTC) and the mean synodic period (29.53059 days).
-No external data sources to update.
+Nothing to maintain. The moon phase is calculated from a known new moon
+(2000-01-06 18:14 UTC) and the average lunar month (29.53059 days).

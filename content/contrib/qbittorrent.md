@@ -1,31 +1,27 @@
 # qbittorrent.json
 
-Seeding stats from qBittorrent Web UI. Hobbies — fires once daily showing
-active seeding count and total seeded size.
+How many torrents qBittorrent is seeding and their total size, once a day.
 
-## Schedule
-
-### `status` — seeding count and total size
-
-**Cron:** `45 10 * * *` — fires daily at 10:45.
-**Hold:** 300 s | **Timeout:** 3600 s | **Priority:** 3 (Hobbies)
-
-Private template. Fires in a solo `:45` slot with a 300 s hold budget — well
-within the 1800 s ceiling.
-
-To override schedule fields without editing this file:
-
-```toml
-[qbittorrent.schedules.status]
-cron = "45 10,16 * * *"  # check twice daily
-hold = 300
-timeout = 3600
-disabled = true           # skip entirely
 ```
+[B] TORRENTS
+4 SEEDING
+1.2 TB
+```
+
+## Requirements
+
+qBittorrent with its Web UI turned on, reachable from e-note-ion over your local
+network. If e-note-ion runs in Docker, the container needs access to that network
+too.
+
+**Don't expose the Web UI to the internet.** Over `http://`, your username and
+password are sent unencrypted.
 
 ## Configuration
 
-Add the following to your `config.toml`:
+Add `qbittorrent` to `[scheduler].content_enabled`
+([how the filter works](../README.md#content-filter-content_enabled)), add this
+to `config.toml`, and restart:
 
 ```toml
 [qbittorrent]
@@ -36,58 +32,33 @@ password = "your-password"
 
 | Key | Required | Description |
 |---|---|---|
-| `url` | Yes | Web UI base URL — must be a **local network** address |
+| `url` | Yes | Web UI address, by local IP or hostname |
 | `username` | Yes | Web UI username |
 | `password` | Yes | Web UI password |
-| `verify_tls` | No | Set to `false` to skip TLS cert verification (self-signed certs). Default: `true` |
+| `verify_tls` | No | Set to `false` for a self-signed certificate. Default: `true` |
 
-### Security — local network only
+## Display
 
-The qBittorrent Web API transmits credentials in plaintext and is designed
-for LAN access only. **Do not expose the Web UI to the internet.**
+The size is the content being seeded, not the amount uploaded. It's shown in TB
+from 1 TB up and GB below that, counting 1 TB as 1024 GB. The template is skipped
+when nothing is seeding.
 
-Use a local IP address or hostname (e.g. `http://192.168.1.50:8080`,
-`http://tower:8080`). If e-note-ion runs in Docker, the container must have
-network access to the qBittorrent host — use host network mode or configure
-Docker networking to reach the LAN.
+If qBittorrent can't be reached, the last result is shown again, however old it
+is.
 
-## Display format
+## Schedule
 
-```
-[B] TORRENTS
-4 SEEDING
-1.2 TB
-```
+| Template | Runs | Hold | Timeout | Priority | Public mode |
+|---|---|---|---|---|---|
+| `status` | Daily at 10:45 (`45 10 * * *`) | 300 s | 3600 s | 3 | Hidden |
 
-- `[B]` blue — qBittorrent brand color
-- Seeding count: number of torrents in seeding state
-- Total size of seeded content (not uploaded amount)
-- Size uses TB for >= 1 TB, GB otherwise; one decimal place, `.0` dropped
-
-When nothing is seeding, the template is silently skipped.
-
-## API details
-
-**Auth:** `POST /api/v2/auth/login` with form-encoded username/password.
-Returns a session cookie used for subsequent requests. Success is signalled by
-`200 Ok.` on qBittorrent ≤5.1 and by `204 No Content` (empty body) on 5.2+; the
-cookie was also renamed `SID` → `QBT_SID_<port>` in 5.2. The integration accepts
-both status forms and forwards the whole cookie jar, so it is version- and
-port-agnostic.
-
-**Data:** `GET /api/v2/torrents/info?filter=seeding` — returns per-torrent
-objects. The integration sums the `size` field across all results.
-
-Per-torrent stats (including `size`) persist across qBittorrent restarts.
-Session-level stats (`/api/v2/transfer/info`) do not persist and are not used.
+Change any of these with a
+[schedule override](../README.md#schedule-overrides). Results are cached for 30
+minutes.
 
 ## Keeping data current
 
-### API changes
-
-Authoritative source: https://github.com/qbittorrent/qBittorrent/wiki/WebUI-API-(qBittorrent-5.0)
-
-The integration uses `/api/v2/auth/login` and `/api/v2/torrents/info` — stable
-since qBittorrent 4.1, though 5.2 changed the login **success** response from
-`200 Ok.` to `204` (empty body) and renamed the session cookie to
-`QBT_SID_<port>`. Monitor the wiki for further deprecation notices.
+Works with qBittorrent before and after 5.2, which changed the login response and
+cookie name. The integration uses `POST /api/v2/auth/login` and
+`GET /api/v2/torrents/info?filter=seeding`. Check them after a major release:
+[Web API docs](<https://github.com/qbittorrent/qBittorrent/wiki/WebUI-API-(qBittorrent-5.0)>).

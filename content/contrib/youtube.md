@@ -1,29 +1,34 @@
 # youtube.json
 
-Live streams from YouTube subscriptions. Entertainment — fires twice daily.
+A live stream from one of your YouTube subscriptions, checked twice a day.
 
-## Schedule
-
-**Cron:** `45 12,20 * * *` — fires at 12:45 and 20:45.
-**Hold:** 300 s | **Timeout:** 3600 s | **Priority:** 4 (Entertainment)
-
-Slot context: uses the `:45` slot at 12 and 20, no contention with existing
-templates.
-
-To override schedule fields without editing this file:
-
-```toml
-[youtube.schedules.live]
-cron = "45 10,18 * * *"
-hold = 300
-timeout = 3600
-priority = 4
-disabled = true   # skip this template entirely
+```
+[R] STREAMING
+LOFI GIRL
+LOFI HIP HOP...
 ```
 
 ## Configuration
 
-Add the following to your `config.toml`:
+### 1. Create Google credentials
+
+In the [Google Cloud Console](https://console.cloud.google.com/):
+
+1. Create a project and enable the **YouTube Data API v3**.
+2. Set up the OAuth consent screen, with yourself as a user.
+3. Create an OAuth client of type **TVs and Limited Input devices**
+   ([Google's steps](https://developers.google.com/identity/protocols/oauth2/limited-input-device)).
+4. Set the publishing status to **In production**. In **Testing**, Google signs
+   you out [every 7 days](https://support.google.com/cloud/answer/15549945).
+   Personal use doesn't need Google's verification, but you'll see an "unverified
+   app" warning when you sign in.
+
+### 2. Add them to the config
+
+Add `youtube` to `[scheduler].content_enabled`
+([how the filter works](../README.md#content-filter-content_enabled)), add this
+to `config.toml`, and restart. The section is `[google]` so other Google
+integrations can share it:
 
 ```toml
 [google]
@@ -31,67 +36,52 @@ client_id = "your-google-oauth-client-id"
 client_secret = "your-google-oauth-client-secret"
 ```
 
-OAuth credentials live in `[google]` (not `[youtube]`) so they can be shared
-across future Google integrations.
-
-Create a Google Cloud project with the YouTube Data API v3 enabled, then create
-an OAuth 2.0 client ID of type "TVs and Limited Input devices" in the
-Credentials page. The client must have the
-`https://www.googleapis.com/auth/youtube.readonly` scope.
-
-**Recommended:** Set the OAuth consent screen to "Production" publishing status
-(no verification required for personal-use apps with < 100 users). This gives
-refresh tokens an indefinite lifetime — no re-authorization needed. If you use
-"Testing" mode instead, refresh tokens expire after 7 days (Google-imposed
-constraint), requiring weekly re-authorization via the device code flow.
-
 | Key | Required | Description |
 |---|---|---|
-| `client_id` | Yes | Google OAuth 2.0 client ID |
-| `client_secret` | Yes | Google OAuth 2.0 client secret |
+| `client_id` | Yes | From your OAuth client |
+| `client_secret` | Yes | From your OAuth client |
 
+`config.toml` must be writable, because the sign-in is saved there.
 
-OAuth state is machine-managed and lives in `[google.auth]`, created on first
-auth. Do not edit it by hand, and keep the subsection last in `[google]` —
-anything below a `[google.auth]` header belongs to the subsection.
+### 3. Sign in
 
-| Key (in `[google.auth]`) | Description |
-|---|---|
-| `access_token` | Written by the auth flow |
-| `refresh_token` | Written by the auth flow |
-| `expires_at` | Written by the auth flow |
+Look for this in the [container logs](../../README.md#quick-start-with-docker):
 
-On first startup, the scheduler logs a URL and code. Visit the URL, sign in
-with your Google account, and enter the code. Tokens are saved to `config.toml`
-and refreshed automatically.
+```
+Google auth required. Go to <url> and enter: <code>
+```
 
-## How it works
+Open the URL on any device, sign in, and enter the code. If it expires, restart
+to get a new one. e-note-ion asks only for read access to your YouTube account.
 
-1. Fetches subscribed channel IDs via `subscriptions.list` (cached 6 hours)
-2. Polls each channel's public RSS feed (free, no quota)
-3. Checks recent videos via `videos.list` with `liveStreamingDetails` (1 quota
-   unit per 50 videos)
-4. Filters to currently live streams and displays the most recently started one
+The sign-in is saved under `[google.auth]` and renewed by itself. Don't edit that
+section, and keep it below your other `[google]` settings: anything under its
+header becomes part of it.
 
-**Quota budget:** ~15 units/day at 2 runs — negligible against the 10,000 daily
-YouTube Data API quota.
+## Display
+
+If several channels are live, the most recently started stream is shown. A
+leading "The", "A" or "An" is dropped from the channel and title. The template is
+skipped when nobody is live.
+
+Only streams in a channel's public feed of recent videos are found.
+
+## Schedule
+
+| Template | Runs | Hold | Timeout | Priority | Public mode |
+|---|---|---|---|---|---|
+| `live` | Daily at 12:45 and 20:45 (`45 12,20 * * *`) | 300 s | 3600 s | 4 | Hidden |
+
+Change any of these with a
+[schedule override](../README.md#schedule-overrides).
+
+Each run uses about 1 unit of YouTube's 10,000-unit daily quota per 50
+subscriptions, plus 1 per 50 recent videos: roughly 30 units for 100 channels.
+Subscriptions are cached for 6 hours, so a new one can take that long to count.
 
 ## Keeping data current
 
-### Google OAuth tokens
+If signing in breaks, delete the `[google.auth]` section and restart to sign in
+again. If the log asks you to sign in but shows no new code, restart.
 
-Access tokens expire after ~1 hour and are refreshed automatically.
-
-In Production mode, refresh tokens do not expire — no maintenance needed. In
-Testing mode, refresh tokens expire after 7 days; the scheduler automatically
-clears stale tokens and re-initiates the device code auth flow when this
-happens (check the logs for the new code and URL).
-
-If tokens become corrupted, delete the whole `[google.auth]` section from
-`config.toml` and restart — the auth flow recreates it.
-
-### YouTube Data API quota
-
-The default quota is 10,000 units/day. This integration uses ~15 units per run.
-Monitor quota usage in the Google Cloud Console under APIs & Services → YouTube
-Data API v3 → Quotas. If you add more frequent polling, watch the quota budget.
+Quota use is in the Google Cloud Console under the YouTube Data API v3.

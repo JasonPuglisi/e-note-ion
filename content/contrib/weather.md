@@ -1,60 +1,61 @@
 # weather.json
 
-Current weather conditions for a configured city. Shows city name, weather
-condition with a color indicator, and temperature with daily high/low.
-Logistics — fires every hour on the hour.
+Current weather and today's high and low for your city, every hour. No account or
+API key needed.
 
-## Schedule
-
-**Cron:** `0 * * * *` — fires every hour at `:00`.
-**Hold:** 600 s | **Timeout:** 1800 s | **Priority:** 5 (Logistics)
-
-`weather` anchors every `:00` slot. All other templates that fire at `:00`
-queue behind it. Combined hold budget for the `:00` slot must not exceed
-1800 s; see the [schedule map](../README.md#schedule-map) for current totals.
-
-To override schedule fields without editing this file:
-
-```toml
-[weather.schedules.conditions]
-hold = 300
-priority = 6
-disabled = true  # skip entirely
+```
+[Y] CLEAR
+SAN FRANCISCO
+62F H:68 L:54
 ```
 
 ## Configuration
 
-Add the following to your `config.toml`:
+Add `weather` to `[scheduler].content_enabled`
+([how the filter works](../README.md#content-filter-content_enabled)), add this
+to `config.toml`, and restart:
 
 ```toml
 [weather]
 city = "San Francisco"
-units = "imperial"
 ```
 
 | Key | Required | Description |
 |---|---|---|
-| `city` | Yes | City name; geocoded via the Open-Meteo geocoding API on first call |
+| `city` | Yes | City name, optionally with a two-letter country code: `"Paris, FR"` |
 | `units` | No | `"imperial"` (°F, mph, default) or `"metric"` (°C, km/h) |
 
-The city name is resolved to coordinates on first call and cached for the
-process lifetime. The canonical city name from the API response is always used
-in templates — typos and capitalisation differences in `config.toml` are
-corrected automatically.
+A US state (`"Portland, OR"`) only limits the search to the US; it doesn't pick
+the state. `"Portland, ME"` gives you Portland, Oregon. If the board shows the
+wrong place's weather, use a larger city nearby with a unique name.
 
-No API key is required. Open-Meteo is free for non-commercial use.
+## Display
+
+The city name comes from the weather service, so small differences in how you
+typed it don't matter. If the service can't be reached, the last forecast is used
+for up to 4 hours.
+
+Your own templates can also use `{feels_like}`, `{wind}` and `{precip}` (chance
+of rain) from this integration. See
+[integration templates](../README.md#integration-templates).
+
+## Schedule
+
+| Template | Runs | Hold | Timeout | Priority | Public mode |
+|---|---|---|---|---|---|
+| `conditions` | Hourly (`0 * * * *`) | 600 s | 1800 s | 5 | Shown |
+
+Change any of these with a
+[schedule override](../README.md#schedule-overrides).
+
+Weather is the main content at the top of each hour. Check the
+[schedule map](../README.md#schedule-map) before adding something else there.
 
 ## Keeping data current
 
-### API endpoint
+Data comes from [Open-Meteo](https://open-meteo.com/en/docs), which is free for
+non-commercial use. If it changes, update `integrations/weather.py`:
 
-Open-Meteo is a free, open-source weather API. If the endpoint changes,
-update `_GEOCODING_URL` and `_FORECAST_URL` in `integrations/weather.py`.
-API documentation: https://open-meteo.com/en/docs
-
-### WMO weather codes
-
-Weather conditions are derived from WMO weather interpretation codes returned
-by the Open-Meteo API. The code-to-condition mapping lives in `_WMO_CONDITIONS`
-in `integrations/weather.py`. If new codes are introduced, add them to that
-dict. Reference: https://open-meteo.com/en/docs#weathervariables
+- `_GEOCODING_URL` and `_FORECAST_URL` for the endpoints
+- `_WMO_CONDITIONS` for [weather codes](https://open-meteo.com/en/docs#weathervariables).
+  An unknown code shows as `UNKNOWN`.
