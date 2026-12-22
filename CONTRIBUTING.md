@@ -26,8 +26,9 @@ Requirements for all PRs:
 - `uv run pyright` clean
 - No new secrets logged or exposed; all HTTP calls include `timeout=`
 
-See [AGENTS.md](AGENTS.md) for code conventions (indentation, type hints,
-security practices, integration patterns).
+See [AGENTS.md](AGENTS.md) for code conventions, and the
+[`new-integration`](.agents/skills/new-integration/SKILL.md) guide if you're
+adding an integration.
 
 ## Content contributions
 
