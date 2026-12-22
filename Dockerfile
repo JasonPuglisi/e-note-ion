@@ -1,5 +1,5 @@
 # Dependabot moves the digest to new builds of this tag
-FROM ghcr.io/astral-sh/uv:python3.14-trixie-slim@sha256:4648f52de7c1fa4f0c72f5db9e57aac7eb079ffa2c0be692b7fe39ac0fd50fd3
+FROM ghcr.io/astral-sh/uv:python3.14-trixie-slim@sha256:e77ac878fd4efce2e1def4c187ce5c96b81ad57ef7a744adb29e668650479e02
 
 LABEL org.opencontainers.image.title="e-note-ion" \
       org.opencontainers.image.description="Cron-based content scheduler for Vestaboard split-flap displays" \
