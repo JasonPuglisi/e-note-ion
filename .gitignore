@@ -25,9 +25,8 @@ content/user/*
 # Runtime data (health event log, etc. — persisted via Docker volume)
 data/
 
-# Claude Code: share the skill symlinks, keep per-machine settings local.
-# A global gitignore excludes .claude/ wholesale; re-include just skills/ here
-# so any clone (and CI) picks the project skills up natively.
+# Claude Code: share the skill symlinks, keep per-machine settings local. The
+# first line undoes a global gitignore that excludes .claude/ entirely.
 !.claude/
 .claude/*
 !.claude/skills/

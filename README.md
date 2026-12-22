@@ -51,19 +51,18 @@ and settings (see [Configuration](#configuration) below). Then run:
 docker run -d \
   --name e-note-ion \
   --restart unless-stopped \
-  -v /path/to/config.toml:/app/config.toml:ro \
+  -v /path/to/config.toml:/app/config.toml \
   ghcr.io/jasonpuglisi/e-note-ion:latest
 ```
+
+Don't mount `config.toml` read-only (`:ro`): the scheduler saves login tokens
+and mode changes to it.
 
 To mount personal content, add a volume pointing at `/app/content/user`:
 
 ```bash
   -v /path/to/your/content:/app/content/user \
 ```
-
-Display model, public mode, and enabled contrib content are all configured in
-`config.toml` under `[scheduler]` — no environment variables needed for these
-settings. See [Configuration](#configuration) for details.
 
 Contrib integrations require their own API keys and configuration — see
 [`content/README.md`](content/README.md) for details.
@@ -97,17 +96,6 @@ Some integrations (e.g. Trakt.tv) use an **OAuth device code flow**: the
 scheduler prints a short code and URL to the container logs, you visit
 the URL on any device and approve access, and tokens are automatically
 saved to `config.toml`. No browser on the scheduler host is required.
-
-**For this to work, `config.toml` must be mounted read-write** (not `:ro`)
-so the scheduler can persist the tokens:
-
-```bash
-# Correct — read-write (required when using auth-based integrations):
--v /path/to/config.toml:/app/config.toml
-
-# Wrong — read-only prevents token persistence:
--v /path/to/config.toml:/app/config.toml:ro
-```
 
 Until auth is complete, templates from that integration are silently skipped
 and the display shows other content normally. See each integration's sidecar
@@ -169,7 +157,6 @@ rejects (HTTP 401/403) is marked unhealthy immediately and shows on `/health`,
 rather than staying silent until its cron next fires — up to a day later for the
 daily ones. Startup continues either way: one expired token does not take the
 board down.
-
 
 When the [webhook listener](#configuration) is enabled, a health endpoint is
 available at `GET /health`. It returns a JSON summary of all registered
@@ -291,9 +278,6 @@ cp config.example.toml config.toml  # fill in your API key
 uv run e-note-ion
 ```
 
-Display model, public mode, and content filter are set in `config.toml`
-under `[scheduler]`. See [Configuration](#configuration) for details.
-
 ## Content files
 
 Content is defined as JSON files in two directories:
@@ -332,16 +316,9 @@ uv run pre-commit install
 Run the full check suite before committing:
 
 ```bash
-uv run ruff check .
-uv run ruff format --check .
-uv run pyright
-uv run bandit -c pyproject.toml -r .
-uv run pip-audit
-uv run pre-commit run pretty-format-json --all-files
+uv run pre-commit run --all-files              # lint, format, types, security, CVEs, JSON
 uv run pytest --cov --cov-report=term-missing
 ```
-
-Every check except `pytest` also runs as a pre-commit hook.
 
 ### Integration tests
 
