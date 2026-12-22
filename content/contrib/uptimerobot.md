@@ -10,7 +10,7 @@ DOWN 15 MINUTES
 ```
 
 It can also tell you when e-note-ion itself has a problem; see
-[health alerts](../../docs/health-alerts.md#uptimerobot-shows-the-alert-on-the-board).
+[health alerts](../../docs/health-alerts.md#show-it-on-the-board).
 
 ## Configuration
 

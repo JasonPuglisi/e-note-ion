@@ -70,7 +70,7 @@ client_secret = "your-trakt-client-secret"
 
 ### 3. Sign in
 
-Look for this in the [container logs](../../README.md#viewing-container-logs):
+Look for this in the [container logs](../../README.md#quick-start-with-docker):
 
 ```
 Trakt auth required. Go to <url> and enter: <code>
@@ -78,7 +78,7 @@ Trakt auth required. Go to <url> and enter: <code>
 
 Open the URL on any device and enter the code. It usually expires after 10
 minutes; restart to get a new one. Until you've signed in, Trakt templates are
-skipped and [health checks](../../README.md#health-monitoring) report an error.
+skipped and [health checks](../../docs/health-alerts.md) report an error.
 
 e-note-ion saves the sign-in under `[trakt.auth]` and renews it by itself. Don't
 edit that section, and keep it below your other `[trakt]` settings: anything

@@ -45,7 +45,7 @@ client_secret = "your-google-oauth-client-secret"
 
 ### 3. Sign in
 
-Look for this in the [container logs](../../README.md#viewing-container-logs):
+Look for this in the [container logs](../../README.md#quick-start-with-docker):
 
 ```
 Google auth required. Go to <url> and enter: <code>

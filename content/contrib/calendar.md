@@ -10,7 +10,7 @@ TODAY
 ```
 
 Calendar events can also turn other templates on and off; see
-[calendar-driven gating](../../README.md#calendar-driven-gating).
+[calendar-driven gating](../../README.md#settings).
 
 ## Configuration
 
