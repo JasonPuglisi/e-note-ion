@@ -23,12 +23,16 @@ jobs:
       - id: meta
         uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
 
+      # A new build of the same Docker tag has no update type.
       - name: Merge when checks pass
-        if: contains(fromJSON('["version-update:semver-patch", "version-update:semver-minor"]'), steps.meta.outputs.update-type)
+        id: merge
+        if: >-
+          contains(fromJSON('["version-update:semver-patch", "version-update:semver-minor"]'), steps.meta.outputs.update-type) ||
+          (steps.meta.outputs.package-ecosystem == 'docker' && !steps.meta.outputs.update-type)
         run: gh pr merge --auto --squash "$NUMBER"
 
       - name: Leave the rest for an agent
-        if: ${{ !contains(fromJSON('["version-update:semver-patch", "version-update:semver-minor"]'), steps.meta.outputs.update-type) }}
+        if: steps.merge.outcome == 'skipped'
         run: gh pr edit "$NUMBER" --add-label ready
 
       # Merges made with this token don't start other workflows, so nothing is
