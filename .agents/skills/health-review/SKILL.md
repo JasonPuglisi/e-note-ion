@@ -15,15 +15,16 @@ until you've confirmed a finding in the code: tools and subagents both report pr
 ```bash
 R=JasonPuglisi/e-note-ion
 gh run list --branch main --limit 15
-gh pr list --author app/dependabot --json number,title,createdAt
+gh pr list --author app/dependabot --json number,title,createdAt,mergeStateStatus
 gh api "repos/$R/code-scanning/alerts?state=open" --jq '.[] | [.rule.id, .most_recent_instance.location.path] | @tsv'
 gh api "repos/$R/dependabot/alerts?state=open" --jq '.[] | [.security_vulnerability.package.name, .security_advisory.severity] | @tsv'
 gh api "repos/$R/rulesets/13082160" --jq '.rules[] | select(.type=="required_status_checks") | .parameters.required_status_checks[].context'
 ```
 
-- **A Dependabot PR open for more than a week is a finding.** Find out why it's red. Several PRs that each fix one CVE
+- **Dependabot's PRs should merge themselves within a day,** so an older one is a finding. If it's green but `BLOCKED`, a
+  required check never ran on it. If it's red, find out why: several PRs that each fix one CVE
   can block each other, because `pip-audit` fails each one on the rest. One `uv lock --upgrade` PR clears them.
-- Look at every workflow, including the ones GitHub manages (CodeQL, dependency submission).
+- Look at every workflow, including the one GitHub manages (dependency submission).
 - The ruleset's required checks must match the job names in `ci.yml`, or they stop protecting `main`.
 
 ## 2. Integration tests
