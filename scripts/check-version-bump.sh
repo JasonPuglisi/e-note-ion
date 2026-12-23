@@ -1,34 +1,25 @@
 #!/usr/bin/env bash
-# check-version-bump.sh
-#
-# Pre-commit hook: warn when .py or .json files are staged without a version bump.
-#
-# Exits 1 if Python source files or content JSON files are staged but
-# pyproject.toml's version line is unchanged in the index. Bypassable with
-# --no-verify for commits that are intentionally not release-worthy
-# (test-only, dev tooling, etc.).
-
+# Pre-commit sees only this commit. A branch can already have bumped the
+# version in an earlier commit, so compare the index with its fork point.
 set -euo pipefail
 
-# Check whether any staged file is a Python source file or a JSON file.
-# We match any .py or .json file; the committer uses --no-verify to bypass
-# when the change is genuinely not release-worthy (e.g. tooling config JSON).
-if ! git diff --cached --name-only | grep -qE '\.(py|json)$'; then
+if git diff --cached --quiet -- '*.py' '*.json' ':!tests/**'; then
   exit 0
 fi
 
-# Check whether pyproject.toml's version line appears in the staged diff.
-if git diff --cached -- pyproject.toml | grep -q '^+version = '; then
+base=$(git merge-base HEAD origin/main) || {
+  echo 'Cannot find the merge base with origin/main. Fetch main and try again.' >&2
+  exit 1
+}
+version_at() {
+  git show "$1:pyproject.toml" | sed -n 's/^version = "\(.*\)"$/\1/p'
+}
+
+index_version=$(version_at '')
+base_version=$(version_at "$base")
+if [[ -n "$index_version" && -n "$base_version" && "$index_version" != "$base_version" ]]; then
   exit 0
 fi
 
-echo "╔══════════════════════════════════════════════════════════════╗"
-echo "║  Version bump missing                                        ║"
-echo "║                                                              ║"
-echo "║  .py or .json files are staged but pyproject.toml version   ║"
-echo "║  is unchanged. If this commit is release-worthy, bump the  ║"
-echo "║  version before committing.                                  ║"
-echo "║                                                              ║"
-echo "║  Not release-worthy? Bypass with: git commit --no-verify    ║"
-echo "╚══════════════════════════════════════════════════════════════╝"
+echo "Version bump missing. Update pyproject.toml and uv.lock on this branch before committing." >&2
 exit 1

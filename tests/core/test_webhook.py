@@ -48,7 +48,7 @@ def _start_test_server() -> tuple[ThreadingHTTPServer, int]:
   handler = _mod._make_webhook_handler()
   server = ThreadingHTTPServer(('127.0.0.1', 0), handler)
   port = server.server_address[1]
-  threading.Thread(target=server.serve_forever, daemon=True).start()
+  threading.Thread(target=server.serve_forever, kwargs={'poll_interval': 0.01}, daemon=True).start()
   return server, port
 
 
@@ -212,7 +212,7 @@ def test_missing_secret_returns_401() -> None:
   handler = _mod._make_webhook_handler()
   server = ThreadingHTTPServer(('127.0.0.1', 0), handler)
   port = server.server_address[1]
-  threading.Thread(target=server.serve_forever, daemon=True).start()
+  threading.Thread(target=server.serve_forever, kwargs={'poll_interval': 0.01}, daemon=True).start()
   try:
     encoded = b'{}'
     conn = http.client.HTTPConnection('127.0.0.1', port, timeout=5)

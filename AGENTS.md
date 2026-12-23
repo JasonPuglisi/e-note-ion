@@ -90,8 +90,9 @@ Branches are `feat/`, `fix/` or `chore/` plus a short description. PRs are squas
 - **Runtime dependency updates need a release** because the image has them baked in: Docker users get nothing until the
   next one. That includes indirect ones in `uv.lock`. Routine updates can wait for the next release; security fixes
   can't.
-- The version hook can't tell tests from source. When a bump isn't needed, commit with `--no-verify`, after running the
-  checks above yourself.
+- The version hook ignores tests and compares staged changes with the branch point on `origin/main`. A bump
+  earlier on the same branch counts. On `release/**` only, run all checks yourself and use `--no-verify`
+  for changes that defer the bump to the final release PR.
 - **Breaking changes collect on a `release/<version>` branch**, never on `main`, where the next patch release would ship
   them. Each lands there by PR with no bump, then one PR to `main` carries the bump. Keep `auto-release.yml` and the
   integration job limited to `main`. Rebase the branch rather than merging `main` into it.
