@@ -167,6 +167,16 @@ class CacheEntry:
   value: dict[str, list[list[str]]]
   cached_at: float = field(default_factory=time.monotonic)
 
+  # A source may supply already-aged observations, limiting even a fresh cache.
+  max_age: float | None = None
+
   def is_valid(self, ttl: float) -> bool:
     """Return True if the entry is within the given TTL (seconds)."""
+    if self.max_age is not None:
+      ttl = min(ttl, self.max_age)
     return time.monotonic() - self.cached_at <= ttl
+
+
+def cached_fallback(cache: CacheEntry | None, max_age: float) -> dict[str, list[list[str]]] | None:
+  """Reuse a recent result after an error without extending its lifetime."""
+  return cache.value if cache is not None and cache.is_valid(max_age) else None

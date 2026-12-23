@@ -55,7 +55,9 @@ def _patched_config() -> dict:
     ('ups', '[O]'),
     ('fedex', '[V]'),
     ('dhl', '[Y]'),
-    ('ontrac', '[B]'),
+    ('ont', '[B]'),
+    ('amshipuk', '[B]'),
+    ('swiship', '[B]'),
     ('laser', '[B]'),
     ('amzlus', '[B]'),
     ('amzluk', '[B]'),
@@ -153,7 +155,7 @@ def test_detail_bad_date() -> None:
   assert pc._detail_line(2, 'not-a-date') == ''
 
 
-def test_detail_past_date(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_detail_overdue(monkeypatch: pytest.MonkeyPatch) -> None:
   from datetime import date
 
   monkeypatch.setattr(
@@ -167,7 +169,38 @@ def test_detail_past_date(monkeypatch: pytest.MonkeyPatch) -> None:
       },
     ),
   )
-  assert pc._detail_line(2, '2026-03-16') == 'TODAY'
+  assert pc._detail_line(2, '2026-03-16') == 'OVERDUE'
+
+
+def test_delivering_beats_overdue() -> None:
+  assert pc._sort_key(_delivery(status_code=4)) < pc._sort_key(_delivery(date_expected='2020-01-01'))
+
+
+@pytest.mark.parametrize('status, detail', [(6, 'FAILED ATTEMPT'), (7, 'EXCEPTION')])
+def test_delivery_problem(monkeypatch: pytest.MonkeyPatch, status: int, detail: str) -> None:
+  import config as _config_mod
+
+  monkeypatch.setattr(_config_mod, '_config', _patched_config())
+  monkeypatch.setattr(pc, '_cache', None)
+  with patch('integrations.parcel.fetch_with_retry', return_value=_api_response([_delivery(status_code=status)])):
+    result = pc.get_variables()
+  assert result['detail'] == [[detail]]
+  assert result['status_line'] == [['[R] DELIVERY']]
+
+
+def test_unsuccessful_response_is_an_error(monkeypatch: pytest.MonkeyPatch) -> None:
+  import config as _config_mod
+
+  monkeypatch.setattr(_config_mod, '_config', _patched_config())
+  monkeypatch.setattr(pc, '_cache', None)
+  response = _api_response([])
+  response.json.return_value = {'success': False}
+  with (
+    patch('integrations.parcel.fetch_with_retry', return_value=response),
+    pytest.raises(IntegrationDataUnavailableError) as exc,
+  ):
+    pc.get_variables()
+  assert not exc.value.expected
 
 
 # ---------------------------------------------------------------------------
@@ -310,7 +343,8 @@ def test_cache_hit_avoids_fetch(monkeypatch: pytest.MonkeyPatch) -> None:
   pc._cache = None
 
 
-def test_stale_cache_served_on_error(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize('expired', [False, True])
+def test_stale_cache_served_on_error(monkeypatch: pytest.MonkeyPatch, expired: bool) -> None:
   import requests as _requests
 
   import config as _config_mod
@@ -326,12 +360,18 @@ def test_stale_cache_served_on_error(monkeypatch: pytest.MonkeyPatch) -> None:
   # Force cache to appear expired so we attempt a fetch.
   import time
 
-  pc._cache.cached_at = time.monotonic() - pc._CACHE_TTL - 1
+  pc._cache.cached_at = time.monotonic() - (pc._MAX_STALE if expired else pc._CACHE_TTL) - 1
 
   with patch(
     'integrations.parcel.fetch_with_retry',
     side_effect=_requests.RequestException('timeout'),
   ):
+    if expired:
+      with pytest.raises(IntegrationDataUnavailableError) as exc:
+        pc.get_variables()
+      assert not exc.value.expected
+      pc._cache = None
+      return
     result = pc.get_variables()
 
   assert result == stale_value

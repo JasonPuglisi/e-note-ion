@@ -165,7 +165,7 @@ def test_parse_city_config_bare_city() -> None:
 def test_parse_city_config_us_state_code() -> None:
   city, cc = weather._parse_city_config('Santa Clara, CA')
   assert city == 'Santa Clara'
-  assert cc == 'US'
+  assert cc == 'CA'
 
 
 def test_parse_city_config_iso_country_code() -> None:
@@ -192,6 +192,34 @@ def test_geocoding_cached_after_first_call(weather_config_imperial: None) -> Non
     weather.get_variables()
   # First call: 2 requests (geocode + forecast). Second call: 1 request (forecast only).
   assert mock_fetch.call_count == 3
+
+
+@pytest.mark.parametrize(
+  'city, suffix, region, country',
+  [
+    ('Portland', 'ME', 'Maine', 'US'),
+    ('Berlin', 'DE', 'Berlin', 'DE'),
+    ('Toronto', 'CA', 'Ontario', 'CA'),
+  ],
+)
+def test_state_then_country(
+  city: str, suffix: str, region: str, country: str, caplog: pytest.LogCaptureFixture
+) -> None:
+  match = _mock_geocode(city)
+  match.json.return_value['results'][0].update(admin1=region, country_code=country)
+  miss = MagicMock()
+  miss.json.return_value = {}
+  with (
+    caplog.at_level('INFO'),
+    patch('integrations.weather.fetch_with_retry', side_effect=[match] if country == 'US' else [miss, match]) as fetch,
+  ):
+    assert weather._geocode(*weather._parse_city_config(f'{city}, {suffix}'))[2] == city
+  params = [call.kwargs['params'] for call in fetch.call_args_list]
+  expected = [(f'{city}, {suffix}', 'US')]
+  if country != 'US':
+    expected.append((city, country))
+  assert [(p['name'], p['countryCode']) for p in params] == expected
+  assert f'{city}, {region}, {country}' in caplog.text
 
 
 def test_geocoding_uses_count2_with_country_code(monkeypatch: pytest.MonkeyPatch) -> None:

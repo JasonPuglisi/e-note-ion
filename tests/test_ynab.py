@@ -288,7 +288,8 @@ def test_api_error_no_cache(monkeypatch: pytest.MonkeyPatch) -> None:
   ynab._resolved_budget_id = None
 
 
-def test_api_error_serves_stale_cache(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize('expired', [False, True])
+def test_api_error_serves_stale_cache(monkeypatch: pytest.MonkeyPatch, expired: bool) -> None:
   import config as _config_mod
 
   monkeypatch.setattr(_config_mod, '_config', _patched_config())
@@ -299,12 +300,18 @@ def test_api_error_serves_stale_cache(monkeypatch: pytest.MonkeyPatch) -> None:
     'delta': [['+5%']],
   }
   ynab._cache = CacheEntry(stale_value)
-  ynab._cache.cached_at = time.monotonic() - ynab._CACHE_TTL - 1
+  ynab._cache.cached_at = time.monotonic() - (ynab._MAX_STALE if expired else ynab._CACHE_TTL) - 1
 
   with patch(
     'integrations.ynab.fetch_with_retry',
     side_effect=_requests.ConnectionError('refused'),
   ):
+    if expired:
+      with pytest.raises(IntegrationDataUnavailableError) as exc:
+        ynab.get_variables()
+      assert not exc.value.expected
+      ynab._cache = None
+      return
     result = ynab.get_variables()
 
   assert result == stale_value

@@ -77,8 +77,8 @@ def _phase(now: datetime) -> tuple[str, float]:
   phase_angle = 2 * math.pi * age / _SYNODIC_PERIOD
   illumination = (1 - math.cos(phase_angle)) / 2
 
-  # 8 equal buckets of ~3.69 days each
-  bucket = int(age / _SYNODIC_PERIOD * 8) % 8
+  # Center each name on its phase. Round near the end of the cycle back to new moon.
+  bucket = int(age / _SYNODIC_PERIOD * 8 + 0.5) % 8
   names = [
     'NEW MOON',
     'WAXING CRESCENT',
