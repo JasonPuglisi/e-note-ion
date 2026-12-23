@@ -8,6 +8,7 @@ from typing import Any, Generator
 from unittest.mock import MagicMock, patch
 
 import pytest
+import requests
 from apscheduler.schedulers.background import BackgroundScheduler
 
 import integrations.vestaboard as vb
@@ -1528,13 +1529,8 @@ def test_main_empty_board_on_startup(monkeypatch: pytest.MonkeyPatch, caplog: py
   assert '(no current message)' in caplog.text
 
 
-def test_main_passes_timezone_to_scheduler(monkeypatch: pytest.MonkeyPatch) -> None:
-  from zoneinfo import ZoneInfo
-
-  import config as _config_mod
-
+def test_main_detects_dead_display_worker(monkeypatch: pytest.MonkeyPatch) -> None:
   monkeypatch.setattr('sys.argv', ['e-note-ion'])
-  monkeypatch.setattr(_config_mod, '_config', {'scheduler': {'timezone': 'America/New_York'}})
   mock_sched = _mock_sched()
   with (
     patch.object(_mod, '_validate_startup'),
@@ -1543,19 +1539,84 @@ def test_main_passes_timezone_to_scheduler(monkeypatch: pytest.MonkeyPatch) -> N
     patch('config.get_public_mode', return_value=False),
     patch('config.get_content_enabled', return_value=None),
     patch.object(_mod, 'load_content'),
-    patch('integrations.vestaboard.get_state', return_value=MagicMock(__str__=lambda s: '')),
-    patch('threading.Thread'),
+    patch('integrations.vestaboard.get_state', side_effect=vb.EmptyBoardError('no message')),
+    patch('threading.Thread') as thread,
+    patch('health.record_worker_stopped') as stopped,
     patch('health.start_periodic_log'),
     patch('health.start_status_watch'),
     patch('health.stop_periodic_log'),
-    patch('scheduler.BackgroundScheduler', return_value=mock_sched) as mock_bs,
-    patch('time.sleep', side_effect=KeyboardInterrupt),
+    patch('scheduler.BackgroundScheduler', return_value=mock_sched),
+    patch('time.sleep', side_effect=[None, KeyboardInterrupt]),
   ):
+    thread.return_value.is_alive.return_value = False
     _mod.main()
-  mock_bs.assert_called_once_with(
-    misfire_grace_time=300,
-    timezone=ZoneInfo('America/New_York'),
-  )
+  stopped.assert_called_once()
+
+
+def test_scheduler_applies_grace_to_real_job(monkeypatch: pytest.MonkeyPatch) -> None:
+  from zoneinfo import ZoneInfo
+
+  import config as _config_mod
+
+  monkeypatch.setattr(_config_mod, '_config', {'scheduler': {'timezone': 'America/New_York'}})
+  scheduler = _mod._make_scheduler()
+  job = scheduler.add_job(lambda: None, 'interval', minutes=5)
+  scheduler.start(paused=True)
+  try:
+    assert scheduler.timezone == ZoneInfo('America/New_York')
+    assert job.misfire_grace_time == 300
+  finally:
+    scheduler.shutdown()
+
+
+def test_unreachable_board_at_startup_is_logged_and_recorded(caplog: pytest.LogCaptureFixture) -> None:
+  error = requests.ConnectionError('connection failed at https://example.com/hidden')
+  with patch.object(vb, 'get_state', side_effect=error), patch('health.record_error') as record:
+    _mod._log_current_message()
+  record.assert_called_once_with('vestaboard', 'connection failed at https://example.com/...')
+  assert 'connection failed' in caplog.text
+  assert 'hidden' not in caplog.text
+
+
+@pytest.mark.parametrize('status', [503, 200])
+def test_board_read_handles_exhausted_retries_and_invalid_json(status: int) -> None:
+  response = requests.Response()
+  response.status_code = status
+  response._content = b'{'
+  with (
+    patch('integrations.vestaboard._get_headers', return_value={}),
+    patch('requests.get', return_value=response) as fetch,
+    patch('time.sleep'),
+    patch('health.record_error') as record,
+  ):
+    _mod._log_current_message()
+  assert fetch.call_count == (4 if status == 503 else 1)
+  record.assert_called_once()
+  assert record.call_args.args[0] == 'vestaboard'
+
+
+def test_startup_still_requires_api_key(monkeypatch: pytest.MonkeyPatch) -> None:
+  monkeypatch.setattr(_mod._config_mod, '_config', {})
+  with pytest.raises(ValueError, match='api_key'):
+    _mod._log_current_message()
+
+
+def test_worker_restarts_after_failed_hold(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+  monkeypatch.setattr(_mod, '_current_hold_priority', 2)
+  monkeypatch.setattr(_mod, '_current_hold_supersede_tag', 'stale')
+  with (
+    patch.object(_mod, '_delivery_loop', side_effect=[RuntimeError('broken'), KeyboardInterrupt]) as deliver,
+    patch('time.sleep') as sleep,
+    patch('health.record_error') as record,
+    pytest.raises(KeyboardInterrupt),
+  ):
+    _mod.worker()
+  assert deliver.call_count == 2
+  sleep.assert_called_once_with(1)
+  record.assert_called_once_with('vestaboard', 'broken')
+  assert not _mod._current_hold_supersede_tag
+  assert _mod._current_hold_priority is None
+  assert 'Traceback' in caplog.text
 
 
 def test_worker_calls_integration_get_variables() -> None:

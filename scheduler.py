@@ -35,6 +35,7 @@ from queue import Empty, PriorityQueue
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
+import requests
 from apscheduler.schedulers.background import BackgroundScheduler
 
 import config as _config_mod
@@ -494,6 +495,24 @@ def _clear_private_content() -> None:
 
 
 def worker() -> None:
+  """Restart the delivery loop after an unexpected failure, dropping the bad pass."""
+  global _current_hold_supersede_tag, _current_hold_priority
+  while True:
+    try:
+      _delivery_loop()
+    except Exception as exc:  # noqa: BLE001 — last line of defense for unattended displays
+      with _current_hold_lock:
+        _current_hold_supersede_tag = ''
+        _current_hold_priority = None
+      _hold_interrupt.clear()
+      if _board_showing_private and _public_mod.is_public():
+        _public_mod.changed_event().set()
+      logger.exception('Unexpected display worker failure. Retrying in one second.')
+      _health_mod.record_error(_health_mod.VESTABOARD_TARGET, _http.redact(str(exc)))
+      time.sleep(1)
+
+
+def _delivery_loop() -> None:
   # Single worker thread — ensures messages are sent to the Vestaboard
   # sequentially and never overlap. After sending a message, sleeps for
   # `hold` seconds before pulling the next one, giving the physical flaps
@@ -809,10 +828,16 @@ class _RedactSecrets(logging.Filter):
     try:
       message = record.getMessage()
     except Exception:  # noqa: BLE001 — a broken record must not break logging
-      return True
-    # Cheap guard: only the regex-worthy records pay for the substitution.
-    if '://' not in message and '?' not in message:
-      return True
+      message = '[unformattable log record]'
+      record.msg, record.args = message, ()
+    # Format before the handler does, so chained exceptions go through the
+    # same redaction as messages. Standard formatters reuse cached exc_text.
+    if record.exc_info and not record.exc_text:
+      record.exc_text = logging.Formatter().formatException(record.exc_info)
+    if record.exc_text:
+      record.exc_text = _http.redact(record.exc_text)
+    if record.stack_info:
+      record.stack_info = _http.redact(record.stack_info)
     redacted = _http.redact(message)
     if redacted != message:
       record.msg = redacted
@@ -824,7 +849,10 @@ class _DropIcalDiff(logging.Filter):
   """Drop caldav's event-data diff, whatever the configured level."""
 
   def filter(self, record: logging.LogRecord) -> bool:
-    return _ICAL_DIFF_MARKER not in record.getMessage()
+    try:
+      return _ICAL_DIFF_MARKER not in record.getMessage()
+    except Exception:  # noqa: BLE001 — discard unformattable records
+      return False
 
 
 _MAX_WEBHOOK_BODY = 64 * 1024  # 64 KB — generous limit for any webhook payload
@@ -1782,6 +1810,41 @@ def _validate_startup(config_path: Path) -> None:
     logger.warning('user content directory is empty — add JSON content files or remove the directory')
 
 
+def _log_thread_error(args: threading.ExceptHookArgs) -> None:
+  if args.exc_type is SystemExit:
+    return
+  if args.exc_value is None:
+    logger.error('Uncaught thread exception: %s', args.exc_type.__name__)
+    return
+  logger.error(
+    'Uncaught exception in %s',
+    args.thread.name if args.thread else 'background thread',
+    exc_info=(args.exc_type, args.exc_value, args.exc_traceback),
+  )
+
+
+def _log_current_message() -> None:
+  """A board outage must not stop scheduled jobs from starting."""
+  logger.info('Current message:')
+  try:
+    message = _vb.get_state()
+  except _vb.EmptyBoardError:
+    logger.info('(no current message)')
+  except (requests.RequestException, json.JSONDecodeError, KeyError, TypeError) as exc:
+    error = _http.redact(str(exc))
+    logger.warning('Could not read the current board message: %s', error)
+    _health_mod.record_error(_health_mod.VESTABOARD_TARGET, error)
+  else:
+    logger.info('%s', message)
+
+
+def _make_scheduler() -> BackgroundScheduler:
+  return BackgroundScheduler(
+    job_defaults={'misfire_grace_time': 300},
+    timezone=_config_mod.get_timezone(),
+  )
+
+
 def main() -> None:
   parser = argparse.ArgumentParser(
     prog='e-note-ion',
@@ -1835,8 +1898,6 @@ def main() -> None:
   #   quic (qh3, pulled in via caldav) — "Native peer close: ... keepalive
   #     timeout" for an idle pooled connection being closed, which is normal.
   #
-  # Skipped entirely at DEBUG: an operator who asked for DEBUG wants the
-  # third-party detail too.
   for noisy, floor in _THIRD_PARTY_LOG_FLOORS.items():
     logging.getLogger(noisy).setLevel(floor)
 
@@ -1871,15 +1932,10 @@ def main() -> None:
   version = importlib.metadata.version('e-note-ion')
   logger.info('Starting e-note-ion v%s — %s, %s', version, board_desc, ', '.join(extras))
 
-  logger.info('Current message:')
-  try:
-    logger.info('%s', _vb.get_state())
-  except _vb.EmptyBoardError:
-    logger.info('(no current message)')
-  scheduler = BackgroundScheduler(
-    misfire_grace_time=300,
-    timezone=_config_mod.get_timezone(),
-  )
+  _log_current_message()
+  scheduler = _make_scheduler()
+  previous_hook = threading.excepthook
+  threading.excepthook = _log_thread_error
   load_content(scheduler, content_enabled=content_enabled)
   scheduler.start()
   logger.info('Scheduler started — %d job(s) registered', len(scheduler.get_jobs()))
@@ -1908,7 +1964,8 @@ def main() -> None:
       # credential is bad" rather than "something was briefly flaky".
       logger.warning('preflight for %r failed: %s', name, _http.redact(str(e)))
 
-  threading.Thread(target=worker, daemon=True).start()
+  display = threading.Thread(target=worker, daemon=True, name='display')
+  display.start()
   _health_mod.start_periodic_log()
   _health_mod.start_status_watch()
 
@@ -1918,10 +1975,14 @@ def main() -> None:
   try:
     while True:
       time.sleep(1)
+      if not display.is_alive():
+        _health_mod.record_worker_stopped()
   except KeyboardInterrupt:
     _health_mod.stop_periodic_log()
     _health_mod.stop_status_watch()
     scheduler.shutdown()
+  finally:
+    threading.excepthook = previous_hook
 
 
 if __name__ == '__main__':

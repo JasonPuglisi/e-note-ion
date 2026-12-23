@@ -29,13 +29,14 @@ def _redact_url(match: re.Match[str]) -> str:
   raw = match.group(0)
   try:
     parts = urlsplit(raw)
+    port = parts.port
   except ValueError:
     return '<redacted-url>'
   host = parts.hostname or ''
   if not host:
     return '<redacted-url>'
-  if parts.port:
-    host = f'{host}:{parts.port}'
+  if port:
+    host = f'{host}:{port}'
   # hostname drops any user:password@ prefix for us.
   tail = '/...' if (parts.path not in ('', '/') or parts.query) else ''
   return f'{parts.scheme}://{host}{tail}'
@@ -45,6 +46,10 @@ def _redact_url(match: re.Match[str]) -> str:
 # with url: /api/etd.aspx?cmd=etd&key=SECRET". The absolute-URL pattern above
 # never sees that, and BART puts its API key in exactly that query string.
 _BARE_PATH_RE = re.compile(r'(?i)\b(url:\s*)(/[^\s\'"<>\\]*)')
+
+# urllib3's DEBUG request line puts a relative target after the method,
+# separate from the host. A private feed URL can be entirely in that path.
+_REQUEST_PATH_RE = re.compile(r'(?i)\b((?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS|TRACE|CONNECT)\s+)/[^\s"\']+')
 
 # Anything left that looks like a query string, wherever it appears.
 _QUERY_RE = re.compile(r'\?[A-Za-z0-9_.\-]+=[^\s\'"<>\\]*')
@@ -64,6 +69,7 @@ def redact(text: str) -> str:
   """
   text = _URL_RE.sub(_redact_url, text)
   text = _BARE_PATH_RE.sub(r'\1/...', text)
+  text = _REQUEST_PATH_RE.sub(r'\1/...', text)
   return _QUERY_RE.sub('?...', text)
 
 

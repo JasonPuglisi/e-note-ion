@@ -912,3 +912,19 @@ def test_note_scheduled_does_not_touch_the_success_rate() -> None:
 def test_note_scheduled_is_a_noop_for_an_unregistered_target() -> None:
   _mod.init()
   _mod.note_scheduled('never-registered')  # must not raise
+
+
+def test_dead_display_worker_overrides_recent_successes_until_restart() -> None:
+  for _ in range(20):
+    _mod.record_success(_mod.VESTABOARD_TARGET)
+  _mod.record_worker_stopped()
+  total = _mod.get_summary()['vestaboard']['total_events']
+  _mod.record_worker_stopped()
+  assert _mod.overall_status() == _mod.Status.ERROR
+  board = _mod.get_summary()['vestaboard']
+  assert board['status'] == 'error'
+  assert 'worker stopped' in board['last_error_message']
+  assert board['total_events'] == total
+  _mod.reset()
+  _mod.init()
+  assert _mod.overall_status() != _mod.Status.ERROR

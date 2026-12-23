@@ -157,7 +157,7 @@ def test_urllib3_request_line_does_not_leak_a_query_string_key() -> None:
   # *where* the host ended up, and CodeQL rightly flags `host in url` as the
   # shape of a bypassable host check. The full string also documents precisely
   # what a reader of the log will see.
-  assert out.strip() == 'https://api.bart.gov:443 "GET /api/route.aspx?... HTTP/2.0" 200 None'
+  assert out.strip() == 'https://api.bart.gov:443 "GET /... HTTP/2.0" 200 None'
 
 
 def test_redaction_applies_to_our_own_loggers_too() -> None:
@@ -176,4 +176,32 @@ def test_records_without_urls_are_untouched() -> None:
 def test_a_record_that_cannot_format_does_not_break_logging() -> None:
   """A filter that raises would take down logging for everything."""
   out = _capture(lambda lg: lg.info('bad format %s %s', 'only-one-arg'), 'scheduler.test.bad')
-  assert out != '' or True  # the point is that it did not raise
+  assert out.strip() == '[unformattable log record]'
+
+
+@pytest.mark.parametrize('message', ['POST /hooks/secretpath HTTP/1.1', 'Max retries exceeded with url: /secretpath'])
+def test_redaction_covers_relative_paths_without_query(message: str) -> None:
+  out = _capture(lambda lg: lg.debug('%s', message), 'scheduler.test.path')
+  assert 'secretpath' not in out
+  assert '/...' in out
+
+
+def test_unhandled_thread_exception_logs_redacted_traceback(monkeypatch: pytest.MonkeyPatch) -> None:
+  import threading
+
+  def raise_error() -> None:
+    url = 'https://example.com/' + 'secretpath'
+    raise RuntimeError(url)
+
+  def capture_thread(log: logging.Logger) -> None:
+    monkeypatch.setattr(_mod, 'logger', log)
+    monkeypatch.setattr(threading, 'excepthook', _mod._log_thread_error)
+    thread = threading.Thread(target=raise_error, name='test-worker')
+    thread.start()
+    thread.join()
+
+  out = _capture(capture_thread, 'scheduler.test.thread')
+  assert 'Uncaught exception in test-worker' in out
+  assert 'Traceback' in out
+  assert 'RuntimeError: https://example.com/...' in out
+  assert 'secretpath' not in out
