@@ -357,7 +357,9 @@ def get_variables_last_dive() -> dict[str, list[list[str]]]:
 
   raw = _config_mod.get_optional('diving', 'last_dived_on')
   if not raw:
-    raise IntegrationDataUnavailableError('Dive conditions: last_dived_on not set — send a webhook to record a dive')
+    raise IntegrationDataUnavailableError(
+      'Dive conditions: last_dived_on not set — send a webhook to record a dive', expected=True
+    )
 
   try:
     last_dive = date.fromisoformat(raw)
