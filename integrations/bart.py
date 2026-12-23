@@ -210,7 +210,7 @@ def get_variables() -> dict[str, list[list[str]]]:
     line_value = _no_service_line(dest_code, _dest_color_cache)
     for etd in etds:
       if dest_code.upper() == etd.get('abbreviation', '').upper():
-        estimates = etd.get('estimate', [])
+        estimates = [e for e in etd.get('estimate', []) if e.get('cancelflag') not in ('1', 1)]
         if estimates:
           color_tag = _LINE_COLOR_TAG.get(estimates[0].get('color', ''), '[ ]')
           line_value = _build_line(color_tag, estimates)
