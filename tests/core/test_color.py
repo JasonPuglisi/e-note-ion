@@ -1,8 +1,10 @@
 import io
+import random
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import requests
+import urllib3
 from PIL import Image
 
 import integrations.color as color_mod
@@ -380,3 +382,24 @@ def test_image_math_is_not_used() -> None:
   sources = [*root.glob('*.py'), *(root / 'integrations').glob('*.py')]
   assert sources
   assert not [p.name for p in sources if 'ImageMath' in p.read_text()]
+
+
+def test_dominant_color_is_stable_without_consuming_global_randomness() -> None:
+  image = Image.new('RGB', (6, 1))
+  for index, rgb in enumerate(
+    [(20, 90, 200), (60, 80, 200), (155, 30, 220), (240, 50, 40), (35, 130, 80), (90, 70, 160)]
+  ):
+    image.putpixel((index, 0), rgb)
+  buf = io.BytesIO()
+  image.save(buf, format='PNG')
+  state = random.getstate()
+  assert {color_mod.dominant_color_tag(buf.getvalue()) for _ in range(5)} == {'[B]'}
+  assert random.getstate() == state
+
+
+def test_cover_stream_failure_returns_fallback_and_closes_response() -> None:
+  response = _mock_response(b'')
+  response.raw.read.side_effect = urllib3.exceptions.ProtocolError('stream interrupted')
+  with patch('integrations.color.fetch_with_retry', return_value=response):
+    assert color_mod.fetch_cover_color('https://example.com/cover.jpg', fallback='[G]') == '[G]'
+  response.close.assert_called_once()

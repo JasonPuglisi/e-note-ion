@@ -1,4 +1,4 @@
-from typing import Generator
+from typing import Any, Generator
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -81,47 +81,12 @@ def test_format_minutes_non_numeric_passthrough() -> None:
 # --- get_variables ---
 
 
-def test_get_variables_missing_api_key(monkeypatch: pytest.MonkeyPatch) -> None:
-  import config as _config_mod
-
-  def _raise(section: str, key: str) -> str:
-    if section == 'bart' and key == 'api_key':
-      raise ValueError('Missing required config key [bart].api_key in config.toml')
-    return 'value'
-
-  monkeypatch.setattr(_config_mod, 'get', _raise)
-  with pytest.raises(ValueError, match='api_key'):
-    bart.get_variables()
-
-
-def test_get_variables_missing_station(monkeypatch: pytest.MonkeyPatch) -> None:
-  import config as _config_mod
-
-  def _raise(section: str, key: str) -> str:
-    if section == 'bart' and key == 'station':
-      raise ValueError('Missing required config key [bart].station in config.toml')
-    return 'value'
-
-  monkeypatch.setattr(_config_mod, 'get', _raise)
-  with pytest.raises(ValueError, match='station'):
-    bart.get_variables()
-
-
 def test_get_variables_returns_station_and_line1(bart_config: None) -> None:
   with patch('integrations.bart.fetch_with_retry', side_effect=[_mock_routes_empty(), _mock_etd()]):
     result = bart.get_variables()
   assert 'station' in result
   assert 'line1' in result
   assert result['station'][0][0] == 'Milpitas'
-
-
-def test_get_variables_no_service_when_dest_not_in_etd(bart_config: None) -> None:
-  mock_etd = MagicMock()
-  mock_etd.raise_for_status.return_value = None
-  mock_etd.json.return_value = {'root': {'station': [{'name': 'Milpitas', 'etd': []}]}}
-  with patch('integrations.bart.fetch_with_retry', side_effect=[_mock_routes_empty(), mock_etd]):
-    result = bart.get_variables()
-  assert 'NO SERVICE' in result['line1'][0][0]
 
 
 def test_get_variables_line1_fits_display(bart_config: None) -> None:
@@ -131,7 +96,7 @@ def test_get_variables_line1_fits_display(bart_config: None) -> None:
   assert vb.display_len(line) <= vb.model.cols
 
 
-def test_get_variables_http_error_does_not_leak_key(bart_config: None) -> None:
+def test_get_variables_503_does_not_leak_key(bart_config: None) -> None:
   """Error on departures fetch must not include the API key in the error message."""
   err_resp = MagicMock()
   err_resp.status_code = 503
@@ -191,3 +156,462 @@ def test_departures_cache_updated_on_success(bart_config: None) -> None:
   with patch('integrations.bart.fetch_with_retry', side_effect=[_mock_routes_empty(), _mock_etd()]):
     bart.get_variables()
   assert bart._departures_cache is not None
+
+
+# Minimal ETD API response used across multiple tests.
+_FAKE_ETD: dict[str, Any] = {
+  'root': {
+    'station': [
+      {
+        'name': 'Milpitas',
+        'abbr': 'MLPT',
+        'etd': [
+          {
+            'destination': 'Daly City',
+            'abbreviation': 'DALY',
+            'limited': '0',
+            'estimate': [
+              {
+                'minutes': '5',
+                'platform': '2',
+                'direction': 'South',
+                'length': '6',
+                'color': 'GREEN',
+                'hexcolor': '#339933',
+                'bikeflag': '1',
+                'delay': '0',
+                'cancelflag': '0',
+                'dynamicflag': '0',
+              },
+              {
+                'minutes': '20',
+                'platform': '2',
+                'direction': 'South',
+                'length': '6',
+                'color': 'GREEN',
+                'hexcolor': '#339933',
+                'bikeflag': '1',
+                'delay': '0',
+                'cancelflag': '0',
+                'dynamicflag': '0',
+              },
+            ],
+          },
+        ],
+      }
+    ]
+  }
+}
+
+# Minimal routes and routeinfo API fixtures for cache tests.
+_FAKE_ROUTES_ONE: dict[str, Any] = {'root': {'routes': {'route': [{'number': '6', 'color': 'GREEN'}]}}}
+
+_FAKE_ROUTEINFO_6_DALY: dict[str, Any] = {
+  'root': {
+    'routes': {
+      'route': {
+        'number': '6',
+        'destination': 'DALY',
+        'config': {'station': ['MLPT', 'CIVC', 'DALY']},
+      }
+    }
+  }
+}
+
+_FAKE_ROUTES_TWO: dict[str, Any] = {
+  'root': {
+    'routes': {
+      'route': [
+        {'number': '1', 'color': 'YELLOW'},
+        {'number': '6', 'color': 'GREEN'},
+      ]
+    }
+  }
+}
+
+_FAKE_ROUTEINFO_1_NO_MLPT: dict[str, Any] = {
+  'root': {
+    'routes': {
+      'route': {
+        'number': '1',
+        'destination': 'ANTC',
+        'config': {'station': ['SFIA', 'MLBR', 'ANTC']},
+      }
+    }
+  }
+}
+
+_FAKE_ROUTES_MULTI_COLOR: dict[str, Any] = {
+  'root': {
+    'routes': {
+      'route': [
+        {'number': '4', 'color': 'ORANGE'},
+        {'number': '6', 'color': 'GREEN'},
+      ]
+    }
+  }
+}
+
+_FAKE_ROUTEINFO_4_BERY: dict[str, Any] = {
+  'root': {
+    'routes': {
+      'route': {
+        'number': '4',
+        'destination': 'BERY',
+        'config': {'station': ['MLPT', 'BERY']},
+      }
+    }
+  }
+}
+
+_FAKE_ROUTEINFO_6_BERY: dict[str, Any] = {
+  'root': {
+    'routes': {
+      'route': {
+        'number': '6',
+        'destination': 'BERY',
+        'config': {'station': ['MLPT', 'BERY']},
+      }
+    }
+  }
+}
+
+
+def _mock(json_data: dict[str, Any]) -> MagicMock:
+  """Return a mock response with the given JSON payload."""
+  m = MagicMock()
+  m.json.return_value = json_data
+  m.raise_for_status.return_value = None
+  return m
+
+
+# --- _build_line ---
+
+
+def test_build_line_basic() -> None:
+  estimates = [{'minutes': '5'}, {'minutes': '15'}]
+  result = bart._build_line('[G]', estimates)
+  assert result.startswith('[G]')
+  assert '5' in result
+  assert vb.display_len(result) <= vb.model.cols
+
+
+def test_build_line_stops_at_col_limit() -> None:
+  # Enough estimates to potentially overflow the board width
+  estimates = [{'minutes': str(i)} for i in range(1, 30)]
+  result = bart._build_line('[G]', estimates)
+  assert vb.display_len(result) <= vb.model.cols
+
+
+def test_build_line_empty_estimates() -> None:
+  result = bart._build_line('[G]', [])
+  assert result == '[G] --'
+
+
+# --- _no_service_line ---
+
+
+def test_no_service_line_known_dest() -> None:
+  result = bart._no_service_line('DALY', {'DALY': ['[G]']})
+  assert 'NO SERVICE' in result
+  assert '[G]' in result
+
+
+def test_no_service_line_unknown_dest() -> None:
+  result = bart._no_service_line('ZZZZ', {})
+  assert result == 'NO SERVICE'
+
+
+def test_no_service_line_multi_color_uses_first() -> None:
+  # When multiple tags exist, the first (lowest route number) is used.
+  result = bart._no_service_line('BERY', {'BERY': ['[O]', '[G]']})
+  assert result == '[O] NO SERVICE'
+
+
+# --- _fetch_dest_colors ---
+
+
+def test_fetch_dest_colors_maps_terminal_to_color() -> None:
+  with patch(
+    'integrations.bart.fetch_with_retry',
+    side_effect=[_mock(_FAKE_ROUTES_ONE), _mock(_FAKE_ROUTEINFO_6_DALY)],
+  ):
+    result = bart._fetch_dest_colors('testkey', 'MLPT')
+  assert result['DALY'] == ['[G]']
+
+
+def test_fetch_dest_colors_excludes_routes_not_serving_origin() -> None:
+  # Route 1 (YELLOW) has no MLPT — only route 6 (GREEN, DALY) should appear.
+  with patch(
+    'integrations.bart.fetch_with_retry',
+    side_effect=[
+      _mock(_FAKE_ROUTES_TWO),
+      _mock(_FAKE_ROUTEINFO_1_NO_MLPT),
+      _mock(_FAKE_ROUTEINFO_6_DALY),
+    ],
+  ):
+    result = bart._fetch_dest_colors('testkey', 'MLPT')
+  assert 'ANTC' not in result
+  assert result.get('DALY') == ['[G]']
+
+
+def test_fetch_dest_colors_handles_multiple_colors_per_dest() -> None:
+  # Routes 4 (ORANGE) and 6 (GREEN) both serve BERY from MLPT.
+  # Route 4 has a lower number so ORANGE appears first.
+  with patch(
+    'integrations.bart.fetch_with_retry',
+    side_effect=[
+      _mock(_FAKE_ROUTES_MULTI_COLOR),
+      _mock(_FAKE_ROUTEINFO_4_BERY),
+      _mock(_FAKE_ROUTEINFO_6_BERY),
+    ],
+  ):
+    result = bart._fetch_dest_colors('testkey', 'MLPT')
+  assert '[O]' in result['BERY']
+  assert '[G]' in result['BERY']
+  assert result['BERY'][0] == '[O]'
+
+
+def test_fetch_dest_colors_raises_on_http_error() -> None:
+  mock_fail = MagicMock()
+  mock_fail.raise_for_status.side_effect = requests.HTTPError('network error')
+  with patch('integrations.bart.fetch_with_retry', return_value=mock_fail):
+    with pytest.raises(requests.HTTPError):
+      bart._fetch_dest_colors('testkey', 'MLPT')
+
+
+# --- get_variables ---
+
+
+@pytest.fixture()
+def bart_env(bart_config: None) -> None:
+  # A warm color cache isolates the departures request from the routes API.
+  bart._dest_color_cache = {}
+
+
+def test_get_variables_happy_path(bart_env: None) -> None:
+  mock_resp = MagicMock()
+  mock_resp.json.return_value = _FAKE_ETD
+  mock_resp.raise_for_status.return_value = None
+  with patch('integrations.bart.fetch_with_retry', return_value=mock_resp):
+    result = bart.get_variables()
+  assert result['station'] == [['Milpitas']]
+  assert len(result['line1']) == 1
+  assert '[G]' in result['line1'][0][0]
+  assert '5' in result['line1'][0][0]
+
+
+def test_get_variables_no_service_when_dest_absent(bart_env: None) -> None:
+  # ETD response has no entry for the requested destination
+  empty_etd = {'root': {'station': [{'name': 'Milpitas', 'abbr': 'MLPT', 'etd': []}]}}
+  mock_resp = MagicMock()
+  mock_resp.json.return_value = empty_etd
+  mock_resp.raise_for_status.return_value = None
+  with patch('integrations.bart.fetch_with_retry', return_value=mock_resp):
+    result = bart.get_variables()
+  assert 'NO SERVICE' in result['line1'][0][0]
+
+
+def test_get_variables_missing_api_key(monkeypatch: pytest.MonkeyPatch) -> None:
+  import config as _config_mod
+
+  monkeypatch.setattr(_config_mod, '_config', {})
+  with pytest.raises(ValueError, match='api_key'):
+    bart.get_variables()
+
+
+def test_get_variables_missing_station(monkeypatch: pytest.MonkeyPatch) -> None:
+  import config as _config_mod
+
+  monkeypatch.setattr(_config_mod, '_config', {'bart': {'api_key': 'testkey'}})
+  with pytest.raises(ValueError, match='station'):
+    bart.get_variables()
+
+
+def test_get_variables_matches_by_abbreviation_code(bart_env: None) -> None:
+  # BART_LINE_1_DEST="DALY" matches ETD entry with abbreviation="DALY"
+  mock_resp = MagicMock()
+  mock_resp.json.return_value = _FAKE_ETD
+  mock_resp.raise_for_status.return_value = None
+  with patch('integrations.bart.fetch_with_retry', return_value=mock_resp):
+    result = bart.get_variables()
+  assert '[G]' in result['line1'][0][0]
+  assert '5' in result['line1'][0][0]
+
+
+def test_get_variables_code_matching_is_case_insensitive(monkeypatch: pytest.MonkeyPatch) -> None:
+  import config as _config_mod
+
+  monkeypatch.setattr(_config_mod, '_config', {'bart': {'api_key': 'testkey', 'station': 'MLPT', 'line1_dest': 'daly'}})
+  mock_resp = MagicMock()
+  mock_resp.json.return_value = _FAKE_ETD
+  mock_resp.raise_for_status.return_value = None
+  with patch('integrations.bart.fetch_with_retry', return_value=mock_resp):
+    result = bart.get_variables()
+  assert '[G]' in result['line1'][0][0]
+
+
+def test_get_variables_unknown_code_shows_no_service(monkeypatch: pytest.MonkeyPatch) -> None:
+  import config as _config_mod
+
+  monkeypatch.setattr(_config_mod, '_config', {'bart': {'api_key': 'testkey', 'station': 'MLPT', 'line1_dest': 'ZZZZ'}})
+  mock_resp = MagicMock()
+  mock_resp.json.return_value = _FAKE_ETD
+  mock_resp.raise_for_status.return_value = None
+  with patch('integrations.bart.fetch_with_retry', return_value=mock_resp):
+    result = bart.get_variables()
+  assert 'NO SERVICE' in result['line1'][0][0]
+
+
+def test_get_variables_line2_absent_when_not_set(bart_env: None) -> None:
+  mock_resp = MagicMock()
+  mock_resp.json.return_value = _FAKE_ETD
+  mock_resp.raise_for_status.return_value = None
+  with patch('integrations.bart.fetch_with_retry', return_value=mock_resp):
+    result = bart.get_variables()
+  assert 'line2' not in result
+
+
+_FAKE_ETD_TWO_DESTS: dict[str, Any] = {
+  'root': {
+    'station': [
+      {
+        'name': 'Milpitas',
+        'abbr': 'MLPT',
+        'etd': [
+          {
+            'destination': 'Daly City',
+            'abbreviation': 'DALY',
+            'limited': '0',
+            'estimate': [
+              {
+                'minutes': '5',
+                'platform': '2',
+                'direction': 'South',
+                'length': '6',
+                'color': 'GREEN',
+                'hexcolor': '#339933',
+                'bikeflag': '1',
+                'delay': '0',
+                'cancelflag': '0',
+                'dynamicflag': '0',
+              },
+            ],
+          },
+          {
+            'destination': 'Berryessa/North San José',
+            'abbreviation': 'BERY',
+            'limited': '0',
+            'estimate': [
+              {
+                'minutes': '10',
+                'platform': '1',
+                'direction': 'South',
+                'length': '6',
+                'color': 'GREEN',
+                'hexcolor': '#339933',
+                'bikeflag': '1',
+                'delay': '0',
+                'cancelflag': '0',
+                'dynamicflag': '0',
+              },
+            ],
+          },
+        ],
+      }
+    ]
+  }
+}
+
+
+def test_get_variables_two_lines(monkeypatch: pytest.MonkeyPatch) -> None:
+  import config as _config_mod
+
+  monkeypatch.setattr(
+    _config_mod,
+    '_config',
+    {'bart': {'api_key': 'testkey', 'station': 'MLPT', 'line1_dest': 'DALY', 'line2_dest': 'BERY'}},
+  )
+  mock_resp = MagicMock()
+  mock_resp.json.return_value = _FAKE_ETD_TWO_DESTS
+  mock_resp.raise_for_status.return_value = None
+  with patch('integrations.bart.fetch_with_retry', return_value=mock_resp):
+    result = bart.get_variables()
+  assert 'line1' in result
+  assert 'line2' in result
+  assert '5' in result['line1'][0][0]
+  assert '10' in result['line2'][0][0]
+
+
+def test_get_variables_http_error_does_not_leak_key(monkeypatch: pytest.MonkeyPatch) -> None:
+  import config as _config_mod
+
+  api_key = 'supersecretkey99'
+  monkeypatch.setattr(_config_mod, '_config', {'bart': {'api_key': api_key, 'station': 'MLPT', 'line1_dest': 'DALY'}})
+  mock_resp = MagicMock()
+  mock_resp.status_code = 401
+  mock_resp.reason = 'Unauthorized'
+  mock_resp.raise_for_status.side_effect = requests.HTTPError(response=mock_resp)
+  with patch('integrations.bart.fetch_with_retry', return_value=mock_resp):
+    with pytest.raises(IntegrationDataUnavailableError) as exc_info:
+      bart.get_variables()
+  assert api_key not in str(exc_info.value)
+
+
+# --- get_variables — color cache ---
+
+
+def test_get_variables_populates_color_cache(bart_env: None) -> None:
+  bart._dest_color_cache = None
+  with patch(
+    'integrations.bart.fetch_with_retry',
+    side_effect=[
+      _mock(_FAKE_ROUTES_ONE),  # routes call
+      _mock(_FAKE_ROUTEINFO_6_DALY),  # routeinfo route 6
+      _mock(_FAKE_ETD),  # ETD call
+    ],
+  ):
+    bart.get_variables()
+  assert bart._dest_color_cache is not None
+  assert '[G]' in (bart._dest_color_cache or {}).get('DALY', [])
+
+
+def test_get_variables_routes_api_failure_does_not_crash(bart_env: None, caplog: pytest.LogCaptureFixture) -> None:
+  # Routes API fails — get_variables should still return ETD data and degrade
+  # no-service lines to colorless 'NO SERVICE'.
+  bart._dest_color_cache = None
+  empty_etd = {'root': {'station': [{'name': 'Milpitas', 'abbr': 'MLPT', 'etd': []}]}}
+  mock_fail = MagicMock()
+  mock_fail.raise_for_status.side_effect = requests.HTTPError('network error')
+  with patch(
+    'integrations.bart.fetch_with_retry',
+    side_effect=[mock_fail, _mock(empty_etd)],
+  ):
+    result = bart.get_variables()
+  assert result['line1'][0][0] == 'NO SERVICE'
+  assert 'WARNING' in caplog.text
+
+
+def test_get_variables_uses_cached_colors_on_second_call(bart_env: None) -> None:
+  # Cache is already populated (autouse sets it to {}). The routes API must
+  # NOT be called — only the single ETD request should happen.
+  bart._dest_color_cache = {'DALY': ['[G]']}
+  with patch('integrations.bart.fetch_with_retry', return_value=_mock(_FAKE_ETD)) as mock_get:
+    bart.get_variables()
+  # Only one requests.get call (the ETD); no routes/routeinfo calls.
+  assert mock_get.call_count == 1
+
+
+def test_cancelled_trains_do_not_set_color_or_departure_time(bart_config: None) -> None:
+  etd = _mock_etd()
+  estimates = etd.json.return_value['root']['station'][0]['etd'][0]['estimate']
+  estimates.insert(0, {'color': 'RED', 'cancelflag': '1'})
+  with patch.object(bart, 'fetch_with_retry', side_effect=[_mock_routes_empty(), etd]):
+    assert bart.get_variables()['line1'] == [['[G] 05']]
+
+
+def test_all_departures_cancelled_means_no_service(bart_config: None) -> None:
+  etd = _mock_etd()
+  etd.json.return_value['root']['station'][0]['etd'][0]['estimate'][0]['cancelflag'] = 1
+  with patch.object(bart, 'fetch_with_retry', side_effect=[_mock_routes_empty(), etd]):
+    assert bart.get_variables()['line1'] == [['NO SERVICE']]

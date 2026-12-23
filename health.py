@@ -106,6 +106,9 @@ class _TargetState:
   # When this integration was last *scheduled*, which is not the same as when it
   # last produced an event — see note_scheduled().
   last_scheduled: float = 0.0
+  # A stopped worker cannot recover by sending more events. This override
+  # belongs to this process only, unlike its recorded failure.
+  worker_stopped: bool = False
 
 
 # Reserved target name for the Vestaboard send path. Registered implicitly
@@ -365,6 +368,16 @@ def record_error(name: str, error: str) -> None:
     _append_log(name, EventType.ERROR, ts, error)
 
 
+def record_worker_stopped() -> None:
+  """Report display delivery as unavailable regardless of past successes."""
+  with _lock:
+    state = _targets.get(VESTABOARD_TARGET)
+    if state is None or state.worker_stopped:
+      return
+    state.worker_stopped = True
+  record_error(VESTABOARD_TARGET, 'Display worker stopped. Restart the scheduler.')
+
+
 def record_locked(name: str) -> None:
   """Record a Vestaboard 'locked' response (HTTP 423).
 
@@ -421,6 +434,8 @@ def _compute_status(state: _TargetState) -> Status:
   # firing hours ago is not "healthy" just because its last few recorded events
   # succeeded. This also covers the case the issue was scoped to (never fired
   # at all), since registered_at is the reference until the first event.
+  if state.worker_stopped:
+    return Status.ERROR
   if _is_overdue(state, time.time()):
     return Status.OVERDUE
 
@@ -559,6 +574,8 @@ def _log_summary() -> None:
             last_err = event.error_message
             break
         problems.append(f'  {s.value}: {name} ({ok}/{total} ok, last error: "{last_err}")')
+      elif s == Status.OVERDUE:
+        problems.append(f'  overdue: {name}')
       elif s == Status.UNKNOWN:
         age_min = round((time.time() - state.registered_at) / 60)
         problems.append(f'  unknown: {name} (registered {age_min}m ago, no events yet)')
@@ -621,14 +638,9 @@ def check_status_transition(now: float | None = None) -> tuple[str, str] | None:
   current = overall_status()
 
   with _lock:
-    baseline = _notified_status
-    if baseline is None:
-      # First evaluation establishes the baseline without notifying — otherwise
-      # every restart would announce a transition into whatever it starts in.
-      _notified_status = current
-      _pending_status = None
-      return None
-
+    # A problem present at startup gets the same confirmation window as a
+    # later one. Recovering before confirmation must not send a recovery.
+    baseline = _notified_status or Status.HEALTHY
     if current == baseline:
       _pending_status = None
       return None

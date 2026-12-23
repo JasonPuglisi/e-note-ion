@@ -1,6 +1,6 @@
 [project]
 name = "e-note-ion"
-version = "2.2.2"
+version = "2.2.9"
 description = "Automation for Vestaboard displays — with emotion"
 keywords = ["vestaboard", "note", "flagship", "automation", "schedule", "scheduling"]
 authors = [
@@ -54,7 +54,11 @@ package = true
 py-modules = ["config", "exceptions", "health", "healthalert", "homebridge", "public", "quiet", "scheduler"]
 
 [tool.setuptools.packages.find]
-include = ["integrations*"]
+# Package only bundled content. content/user may contain private files.
+include = ["integrations*", "content.contrib"]
+
+[tool.setuptools.package-data]
+"content.contrib" = ["*.json"]
 
 [dependency-groups]
 dev = [

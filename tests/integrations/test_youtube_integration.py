@@ -20,7 +20,6 @@ import pytest
 import requests
 
 import config as _config_mod
-import integrations.google as google
 import integrations.youtube as youtube
 from exceptions import IntegrationDataUnavailableError
 from integrations.http import user_agent
@@ -69,7 +68,6 @@ def _patch_config(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_get_variables_live(require_env: None, monkeypatch: pytest.MonkeyPatch) -> None:
   """get_variables() returns valid vars or raises DataUnavailable — both are correct."""
   _patch_config(monkeypatch)
-  google._auth_started = False
   youtube._sub_cache = None
   youtube._vars_cache = None
 

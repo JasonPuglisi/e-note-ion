@@ -43,8 +43,7 @@ The size is the content being seeded, not the amount uploaded. It's shown in TB
 from 1 TB up and GB below that, counting 1 TB as 1024 GB. The template is skipped
 when nothing is seeding.
 
-If qBittorrent can't be reached, the last result is shown again, however old it
-is.
+If qBittorrent can't be reached, the last result is used for up to 1 hour.
 
 ## Schedule
 

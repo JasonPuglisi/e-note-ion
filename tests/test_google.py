@@ -33,9 +33,9 @@ def _mock_config(monkeypatch: pytest.MonkeyPatch) -> Generator[None, None, None]
 
 @pytest.fixture(autouse=True)
 def _reset_state() -> Generator[None, None, None]:
-  google._auth_started = False
+  google._device_flow = google._oauth.DeviceFlow('google-auth')
   yield
-  google._auth_started = False
+  google._device_flow = google._oauth.DeviceFlow('google-auth')
 
 
 # ---------------------------------------------------------------------------
@@ -265,10 +265,12 @@ def test_preflight_refresh_failure_clears_tokens_and_starts_auth(monkeypatch: py
       }
     },
   )
+  response = MagicMock(status_code=400)
+  response.json.return_value = {'error': 'invalid_grant'}
   with (
     patch(
       'integrations.google._refresh_token',
-      side_effect=requests.HTTPError('refresh failed'),
+      side_effect=requests.HTTPError(response=response),
     ),
     patch('integrations.google._clear_tokens') as mock_clear,
     patch('integrations.google._ensure_authenticated') as mock_ensure,

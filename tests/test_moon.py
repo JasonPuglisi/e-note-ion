@@ -4,19 +4,17 @@ import pytest
 
 from integrations.moon import _GRIDS, _phase, get_variables
 
-# Reference dates chosen to fall clearly within each phase bucket.
-# Verified against public lunar calendar data.
+# Primary phases in UTC from https://aa.usno.navy.mil/calculated/moon/phases?year=2026
+# Intermediate phases are sampled midway between the published times.
 _PHASE_CASES = [
-  # (iso_date_utc, expected_phase_name)
-  # Dates chosen to fall clearly mid-bucket; actual new moon was 2024-01-11 11:57 UTC.
-  ('2024-01-13T12:00:00Z', 'NEW MOON'),
-  ('2024-01-16T12:00:00Z', 'WAXING CRESCENT'),
-  ('2024-01-20T12:00:00Z', 'FIRST QUARTER'),
-  ('2024-01-23T12:00:00Z', 'WAXING GIBBOUS'),
-  ('2024-01-27T12:00:00Z', 'FULL MOON'),
-  ('2024-01-31T12:00:00Z', 'WANING GIBBOUS'),
-  ('2024-02-04T12:00:00Z', 'LAST QUARTER'),
-  ('2024-02-08T12:00:00Z', 'WANING CRESCENT'),
+  ('2026-01-18T19:52:00Z', 'NEW MOON'),
+  ('2026-01-22T12:00:00Z', 'WAXING CRESCENT'),
+  ('2026-01-26T04:47:00Z', 'FIRST QUARTER'),
+  ('2026-01-29T12:00:00Z', 'WAXING GIBBOUS'),
+  ('2026-02-01T22:09:00Z', 'FULL MOON'),
+  ('2026-02-05T12:00:00Z', 'WANING GIBBOUS'),
+  ('2026-02-09T12:43:00Z', 'LAST QUARTER'),
+  ('2026-02-13T12:00:00Z', 'WANING CRESCENT'),
 ]
 
 _COLOR_TAGS = {'[W]', '[K]', '[R]', '[O]', '[Y]', '[G]', '[B]', '[V]'}

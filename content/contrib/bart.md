@@ -37,6 +37,7 @@ names. Destinations are where the train ends its run, not where you get off.
 
 - The square is the line's color, read from BART's API.
 - Numbers are minutes until departure, always two digits. `00` is leaving now.
+  Cancelled trains are omitted.
   As many as fit are shown.
 - `NO SERVICE` means BART lists no departures for that destination. A wrong
   destination code looks the same.

@@ -33,6 +33,7 @@ def test_payload_carries_only_unhealthy_targets(monkeypatch: pytest.MonkeyPatch)
   _configure(monkeypatch, alert_url='https://example.com/hook')
   summary = {
     'uptime_seconds': 99,
+    'vestaboard': {'status': 'error'},
     'integrations': {
       'bart': {'status': 'error'},
       'ynab': {'status': 'healthy'},
@@ -47,7 +48,7 @@ def test_payload_carries_only_unhealthy_targets(monkeypatch: pytest.MonkeyPatch)
   payload = send.call_args.kwargs['json']
   assert payload['previous'] == 'healthy'
   assert payload['current'] == 'error'
-  assert sorted(payload['unhealthy']) == ['bart', 'trakt']
+  assert sorted(payload['unhealthy']) == ['bart', 'trakt', 'vestaboard']
 
 
 def test_secret_is_sent_as_a_header_and_never_logged(

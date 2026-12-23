@@ -33,9 +33,8 @@ or a NOAA buoy, which measures conditions instead of modeling them:
 ndbc_station_id = "46014"
 ```
 
-> **Known problem:** with a buoy, the board shows the oldest reading in NOAA's
-> file, about 45 days old, instead of the newest. Use `latitude` and `longitude`
-> until this is fixed.
+For each measurement the board uses the newest available buoy reading from
+the past three hours. Wind and waves may be reported at different times.
 
 | Key | Required | Description |
 |---|---|---|
@@ -115,7 +114,8 @@ The limits come from common recreational practice: 3 ft is a comfortable maximum
 for beginners, operators often cancel around 5 ft, and 20 kt is about where Small
 Craft Advisories start.
 
-**`last_dive`** shows `TODAY`, `1 DAY AGO` or `N DAYS AGO`, counted in UTC. Until
+**`last_dive`** shows `TODAY`, `1 DAY AGO` or `N DAYS AGO`, counted in
+`[scheduler].timezone` (system time if unset). Until
 a date is saved it's skipped, with a warning in the log each day; set
 `disabled = true` for it if you don't want the count.
 
@@ -126,9 +126,9 @@ a date is saved it's skipped, with a warning in the log each day; set
 | `conditions` | Daily at 07:15, 12:15 and 16:15 (`15 7,12,16 * * *`) | 600 s | 1800 s | 5 | Shown |
 | `last_dive` | Daily at 10:00 (`0 10 * * *`) | 300 s | 3600 s | 3 | Hidden |
 
-If nothing else needs the board, conditions stay up and update from data that's
-at most about an hour and a half old. If the source fails, the last readings
-stay.
+The integration checks for new data after an hour. If the source fails, it
+can reuse the previous result for up to three hours. A buoy reading's age
+counts from the observation, including any time spent in the cache.
 
 Change any of these with a
 [schedule override](../README.md#schedule-overrides).

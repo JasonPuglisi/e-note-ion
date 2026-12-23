@@ -152,10 +152,11 @@ pip install e-note-ion
 e-note-ion --config /path/to/config.toml    # default: ./config.toml
 ```
 
-The package has the scheduler but not the bundled content, so it only runs your
-own files, from `content/user/` in the folder you start it in. For the bundled
-content, or the Plex, Notion and friend message webhooks, use Docker or the
-source.
+The wheel includes the bundled templates. Enable them with `content_enabled`
+as in Docker. Your own files still go in `content/user/` under the directory
+where you start the scheduler. If you already keep a `content/contrib/` directory
+there, it takes precedence for scheduled content. Plex, Notion and friend
+message webhooks use the templates shipped with the package.
 
 ### From source
 

@@ -22,13 +22,14 @@ import requests
 import urllib3
 
 from exceptions import IntegrationDataUnavailableError
-from integrations.http import CacheEntry, fetch_with_retry
+from integrations.http import CacheEntry, cached_fallback, fetch_with_retry
 
 logger = logging.getLogger(__name__)
 
 # Cache TTL: 30 minutes. Seeding stats change slowly.
 _CACHE_TTL = 30 * 60
 
+_MAX_STALE = 1 * 3600
 _cache: CacheEntry | None = None
 
 
@@ -97,9 +98,9 @@ def get_variables() -> dict[str, list[list[str]]]:
         warnings.simplefilter('ignore', urllib3.exceptions.InsecureRequestWarning)
       session = _login(base_url, username, password, verify=verify)
   except requests.RequestException as e:
-    if _cache is not None:
+    if (fallback := cached_fallback(_cache, _MAX_STALE)) is not None:
       logger.warning('qBittorrent: login failed — serving stale cache — %s', e)
-      return _cache.value
+      return fallback
     raise IntegrationDataUnavailableError(f'qBittorrent: login failed — {e}') from None
 
   try:
@@ -116,9 +117,9 @@ def get_variables() -> dict[str, list[list[str]]]:
       )
     r.raise_for_status()
   except requests.RequestException as e:
-    if _cache is not None:
+    if (fallback := cached_fallback(_cache, _MAX_STALE)) is not None:
       logger.warning('qBittorrent: API request failed — serving stale cache — %s', e)
-      return _cache.value
+      return fallback
     raise IntegrationDataUnavailableError(f'qBittorrent: API request failed — {e}') from None
 
   torrents = r.json()

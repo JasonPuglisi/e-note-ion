@@ -44,8 +44,8 @@
 # [calendar], both ICS and CalDAV. While a template is off, its schedule still
 # fires but nothing is queued. Webhooks and refreshes aren't affected.
 #
-# Put keywords in an event's description, one per line. Case doesn't matter in
-# "vestaboard:", but write the names in lowercase, as in the file. They apply
+# Put keywords in an event's description, one per line. The prefix, file and
+# template names are all case-insensitive. They apply
 # while the event is on, or all day for an all-day event. An event with no end or
 # duration does nothing.
 #   vestaboard:bart                — turn on everything in bart.json
@@ -54,8 +54,8 @@
 #   vestaboard:!youtube.live       — turn off just youtube.live
 #
 # If two events disagree about the same name, off wins. A template's full name
-# beats its file name. Changes can take up to 30 minutes to arrive from an ICS
-# feed.
+# beats its file name. Checks reuse ICS feeds for 30 minutes and CalDAV events
+# for 5 minutes. Event start and end times are checked every minute on demand.
 #
 # Examples:
 #   - Show BART only on commute days: list bart.departures in gated_templates, and
@@ -357,21 +357,21 @@ city = "San Francisco"
 # timeout = 1800
 # priority = 5
 
-[webhook]
-# The webhook listener, for Plex, Notion, friends' messages, quiet and public
-# mode, GET /health and GET /state. It runs whenever this section exists. To turn
-# it off, delete the [webhook] line above and any [webhook.credentials] sections.
+# The webhook listener is off by default. Uncomment [webhook] below for Plex,
+# Notion, friends' messages, quiet and public mode, GET /health and GET /state.
+# Any [webhook.credentials] section also turns it on.
 #
 # ⚠  It speaks plain HTTP. Senders outside your network need HTTPS in front of it.
 # See: https://github.com/JasonPuglisi/e-note-ion/blob/main/docs/webhook-reverse-proxy.md
 #
+# [webhook]
 # port = 8080
 # By default, only this machine can connect. In Docker that's only the container
 # itself, so set this and publish the port too. The Unraid template maps it to
 # port 32800 on the server.
 # bind = "0.0.0.0"
 
-# The app adds a credential for each of these on first start: diving, health,
+# When enabled, the listener adds a credential for each of these: diving, health,
 # message (admin), notion, plex, scheduler and state. The secret is shown once in
 # the log. Only its hash is kept here. To replace one, delete its section and
 # restart.

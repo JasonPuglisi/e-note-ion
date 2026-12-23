@@ -13,7 +13,6 @@
 # No config.toml keys required. When [weather] is present, the current
 # WMO weather code drives the visual; otherwise the sunrise grid is used.
 
-import datetime
 import logging
 import random
 
@@ -132,7 +131,9 @@ def _grid_key_from_weather() -> str:
 
 
 def get_variables() -> dict[str, list[list[str]]]:
-  today = datetime.date.today()
+  import config as _config_mod
+
+  today = _config_mod.today()
   if today.month == 9 and today.day == 21:
     raise IntegrationDataUnavailableError('Sep 21 uses static template', expected=True)
   key = _grid_key_from_weather()

@@ -10,12 +10,12 @@
 #   api_key — API key from web.parcelapp.net
 
 import logging
-from datetime import date, datetime
+from datetime import datetime
 
 import requests
 
 from exceptions import IntegrationDataUnavailableError
-from integrations.http import CacheEntry, fetch_with_retry, raise_for_credentials, user_agent
+from integrations.http import CacheEntry, cached_fallback, fetch_with_retry, raise_for_credentials, user_agent
 
 logger = logging.getLogger(__name__)
 
@@ -26,6 +26,7 @@ _API_URL = 'https://api.parcel.app/external/deliveries/'
 # during cron + refresh cycles.
 _CACHE_TTL = 30 * 60
 
+_MAX_STALE = 12 * 3600
 _cache: CacheEntry | None = None
 
 # Carrier code → color tag mapping. Prefix-matched for Amazon variants.
@@ -34,18 +35,19 @@ _CARRIER_COLORS: dict[str, str] = {
   'ups': '[O]',
   'fedex': '[V]',
   'dhl': '[Y]',
-  'ontrac': '[B]',
+  'ont': '[B]',
+  'swiship': '[B]',
   'laser': '[B]',
 }
 
-# Amazon carrier codes all start with 'amzl'.
-_AMAZON_PREFIX = 'amzl'
+_AMAZON_PREFIX = ('amzl', 'amship')
 _AMAZON_COLOR = '[B]'
 
 _DEFAULT_COLOR = '[O]'
 
 # Parcel API status codes that represent active deliveries.
-_ACTIVE_STATUSES = {2, 3, 4, 8}  # in transit, pickup, out for delivery, info received
+_PROBLEMS = {6: 'FAILED ATTEMPT', 7: 'EXCEPTION'}
+_ACTIVE_STATUSES = {2, 3, 4, 8, *_PROBLEMS}
 
 # Status code for "out for delivery".
 _OUT_FOR_DELIVERY = 4
@@ -61,6 +63,10 @@ def _carrier_color(carrier_code: str) -> str:
 
 def _detail_line(status_code: int, date_expected: str | None) -> str:
   """Build the detail line (row 3) from status and expected date."""
+  import config as _config_mod
+
+  if status_code in _PROBLEMS:
+    return _PROBLEMS[status_code]
   if status_code == _OUT_FOR_DELIVERY:
     return 'DELIVERING'
   if not date_expected:
@@ -69,9 +75,11 @@ def _detail_line(status_code: int, date_expected: str | None) -> str:
     expected = datetime.strptime(date_expected[:10], '%Y-%m-%d').date()
   except ValueError:
     return ''
-  today = date.today()
+  today = _config_mod.today()
   delta = (expected - today).days
-  if delta <= 0:
+  if delta < 0:
+    return 'OVERDUE'
+  if delta == 0:
     return 'TODAY'
   if delta == 1:
     return 'TOMORROW'
@@ -79,11 +87,13 @@ def _detail_line(status_code: int, date_expected: str | None) -> str:
 
 
 def _sort_key(delivery: dict) -> tuple:
-  """Sort key: soonest date first (nulls last), then alphabetical name."""
+  """Put live delivery events ahead of estimates, then sort by date and name."""
   date_expected = delivery.get('date_expected') or ''
   description = (delivery.get('description') or '').upper()
   # Empty dates sort after all real dates.
-  return (0 if date_expected else 1, date_expected, description)
+  status = delivery.get('status_code')
+  priority = 0 if status == _OUT_FOR_DELIVERY else 1 if status in _PROBLEMS else 2
+  return (priority, not date_expected, date_expected, description)
 
 
 def get_variables() -> dict[str, list[list[str]]]:
@@ -113,12 +123,15 @@ def get_variables() -> dict[str, list[list[str]]]:
     r.raise_for_status()
   except requests.RequestException as e:
     logger.warning('Parcel: API request failed — %s', e)
-    if _cache is not None:
+    if (fallback := cached_fallback(_cache, _MAX_STALE)) is not None:
       logger.debug('Parcel: serving stale cache after error')
-      return _cache.value
+      return fallback
     raise IntegrationDataUnavailableError(f'Parcel: API request failed — {e}') from None
 
-  deliveries = r.json().get('deliveries', [])
+  payload = r.json()
+  if payload.get('success') is False:
+    raise IntegrationDataUnavailableError('Parcel: API reported a failed request')
+  deliveries = payload.get('deliveries', [])
 
   # Filter to active statuses only.
   active = [d for d in deliveries if d.get('status_code') in _ACTIVE_STATUSES]
@@ -137,8 +150,9 @@ def get_variables() -> dict[str, list[list[str]]]:
     chosen.get('date_expected'),
   )
 
+  status_line = '[R] DELIVERY' if chosen['status_code'] in _PROBLEMS else f'{color} ON THE WAY'
   result: dict[str, list[list[str]]] = {
-    'status_line': [[f'{color} ON THE WAY']],
+    'status_line': [[status_line]],
     'description': [[description]],
     'detail': [[detail]],
   }

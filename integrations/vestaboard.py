@@ -178,10 +178,29 @@ _ESC_BRACE_OPEN = '\x00'  # replacement for {{ (escaped literal {)
 _ESC_BRACE_CLOSE = '\x01'  # replacement for }} (escaped literal })
 
 
-# Unicode punctuation that iOS/macOS auto-substitute but Vestaboard can't
-# display. Mapped to their ASCII equivalents via str.translate().
-_UNICODE_PUNCT_TABLE = str.maketrans(
+# Approximate unsupported characters before measuring and wrapping text.
+_DISPLAY_REPLACEMENTS = str.maketrans(
   {
+    # These letters have no ASCII decomposition. Expand them before measuring the row.
+    'Ø': 'O',
+    'ø': 'o',
+    'Æ': 'AE',
+    'æ': 'ae',
+    'Œ': 'OE',
+    'œ': 'oe',
+    'Ł': 'L',
+    'ł': 'l',
+    'Đ': 'D',
+    'đ': 'd',
+    'Ð': 'D',
+    'ð': 'd',
+    'Þ': 'TH',
+    'þ': 'th',
+    'ı': 'i',
+    '×': 'X',
+    '‐': '-',
+    '‑': '-',
+    '−': '-',
     '\u2018': "'",  # ' left single quotation mark
     '\u2019': "'",  # ' right single quotation mark
     '\u201a': "'",  # ‚ single low-9 quotation mark
@@ -426,11 +445,15 @@ def _strip_unsupported(text: str) -> str:
 
   Characters that NFKD-normalize to nothing and are not in _CHAR_CODES
   (e.g. hiragana, katakana, CJK, other non-Latin scripts) are dropped.
-  Spaces, color tags ([R] etc.), and ❤️ are always preserved.
+  Only keep the glyph that code 62 displays on this model.
   Multiple spaces produced by stripping are collapsed to one, and
   leading/trailing whitespace is removed.
   """
-  text = text.translate(_UNICODE_PUNCT_TABLE)
+  text = text.translate(_DISPLAY_REPLACEMENTS)
+  if model is VestaboardModel.NOTE:
+    text = text.replace('°', '')
+  else:
+    text = text.replace('❤️', '').replace('❤', '')
   tokens: list[str] = []
   i = 0
   while i < len(text):

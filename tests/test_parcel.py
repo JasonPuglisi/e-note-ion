@@ -55,7 +55,9 @@ def _patched_config() -> dict:
     ('ups', '[O]'),
     ('fedex', '[V]'),
     ('dhl', '[Y]'),
-    ('ontrac', '[B]'),
+    ('ont', '[B]'),
+    ('amshipuk', '[B]'),
+    ('swiship', '[B]'),
     ('laser', '[B]'),
     ('amzlus', '[B]'),
     ('amzluk', '[B]'),
@@ -77,97 +79,51 @@ def test_detail_out_for_delivery() -> None:
   assert pc._detail_line(4, '2026-03-18') == 'DELIVERING'
 
 
-def test_detail_today(monkeypatch: pytest.MonkeyPatch) -> None:
-  from datetime import date
-
-  monkeypatch.setattr(
-    pc,
-    'date',
-    type(
-      'MockDate',
-      (),
-      {
-        'today': staticmethod(lambda: date(2026, 3, 18)),
-      },
-    ),
-  )
-  assert pc._detail_line(2, '2026-03-18') == 'TODAY'
-
-
-def test_detail_tomorrow(monkeypatch: pytest.MonkeyPatch) -> None:
-  from datetime import date
-
-  monkeypatch.setattr(
-    pc,
-    'date',
-    type(
-      'MockDate',
-      (),
-      {
-        'today': staticmethod(lambda: date(2026, 3, 18)),
-      },
-    ),
-  )
-  assert pc._detail_line(2, '2026-03-19') == 'TOMORROW'
+@pytest.mark.parametrize(
+  'expected, detail',
+  [
+    ('2026-09-21', 'TODAY'),
+    ('2026-09-22', 'TOMORROW'),
+    ('2026-09-24', 'IN 3 DAYS'),
+    ('2026-09-22 00:00:00', 'TOMORROW'),
+    ('2026-09-20', 'OVERDUE'),
+    (None, ''),
+    ('not-a-date', ''),
+  ],
+)
+def test_detail_in_scheduler_timezone(sydney_midnight: None, expected: str | None, detail: str) -> None:
+  assert pc._detail_line(2, expected) == detail
 
 
-def test_detail_in_n_days(monkeypatch: pytest.MonkeyPatch) -> None:
-  from datetime import date
-
-  monkeypatch.setattr(
-    pc,
-    'date',
-    type(
-      'MockDate',
-      (),
-      {
-        'today': staticmethod(lambda: date(2026, 3, 18)),
-      },
-    ),
-  )
-  assert pc._detail_line(2, '2026-03-21') == 'IN 3 DAYS'
+def test_delivering_beats_overdue() -> None:
+  assert pc._sort_key(_delivery(status_code=4)) < pc._sort_key(_delivery(date_expected='2020-01-01'))
 
 
-def test_detail_datetime_format(monkeypatch: pytest.MonkeyPatch) -> None:
-  from datetime import date
+@pytest.mark.parametrize('status, detail', [(6, 'FAILED ATTEMPT'), (7, 'EXCEPTION')])
+def test_delivery_problem(monkeypatch: pytest.MonkeyPatch, status: int, detail: str) -> None:
+  import config as _config_mod
 
-  monkeypatch.setattr(
-    pc,
-    'date',
-    type(
-      'MockDate',
-      (),
-      {
-        'today': staticmethod(lambda: date(2026, 3, 18)),
-      },
-    ),
-  )
-  assert pc._detail_line(2, '2026-03-19 00:00:00') == 'TOMORROW'
+  monkeypatch.setattr(_config_mod, '_config', _patched_config())
+  monkeypatch.setattr(pc, '_cache', None)
+  with patch('integrations.parcel.fetch_with_retry', return_value=_api_response([_delivery(status_code=status)])):
+    result = pc.get_variables()
+  assert result['detail'] == [[detail]]
+  assert result['status_line'] == [['[R] DELIVERY']]
 
 
-def test_detail_no_date() -> None:
-  assert pc._detail_line(2, None) == ''
+def test_unsuccessful_response_is_an_error(monkeypatch: pytest.MonkeyPatch) -> None:
+  import config as _config_mod
 
-
-def test_detail_bad_date() -> None:
-  assert pc._detail_line(2, 'not-a-date') == ''
-
-
-def test_detail_past_date(monkeypatch: pytest.MonkeyPatch) -> None:
-  from datetime import date
-
-  monkeypatch.setattr(
-    pc,
-    'date',
-    type(
-      'MockDate',
-      (),
-      {
-        'today': staticmethod(lambda: date(2026, 3, 18)),
-      },
-    ),
-  )
-  assert pc._detail_line(2, '2026-03-16') == 'TODAY'
+  monkeypatch.setattr(_config_mod, '_config', _patched_config())
+  monkeypatch.setattr(pc, '_cache', None)
+  response = _api_response([])
+  response.json.return_value = {'success': False}
+  with (
+    patch('integrations.parcel.fetch_with_retry', return_value=response),
+    pytest.raises(IntegrationDataUnavailableError) as exc,
+  ):
+    pc.get_variables()
+  assert not exc.value.expected
 
 
 # ---------------------------------------------------------------------------
@@ -310,7 +266,8 @@ def test_cache_hit_avoids_fetch(monkeypatch: pytest.MonkeyPatch) -> None:
   pc._cache = None
 
 
-def test_stale_cache_served_on_error(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize('expired', [False, True])
+def test_stale_cache_served_on_error(monkeypatch: pytest.MonkeyPatch, expired: bool) -> None:
   import requests as _requests
 
   import config as _config_mod
@@ -326,12 +283,18 @@ def test_stale_cache_served_on_error(monkeypatch: pytest.MonkeyPatch) -> None:
   # Force cache to appear expired so we attempt a fetch.
   import time
 
-  pc._cache.cached_at = time.monotonic() - pc._CACHE_TTL - 1
+  pc._cache.cached_at = time.monotonic() - (pc._MAX_STALE if expired else pc._CACHE_TTL) - 1
 
   with patch(
     'integrations.parcel.fetch_with_retry',
     side_effect=_requests.RequestException('timeout'),
   ):
+    if expired:
+      with pytest.raises(IntegrationDataUnavailableError) as exc:
+        pc.get_variables()
+      assert not exc.value.expected
+      pc._cache = None
+      return
     result = pc.get_variables()
 
   assert result == stale_value

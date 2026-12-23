@@ -17,6 +17,7 @@
 import argparse
 import email.message
 import email.parser
+import getpass
 import heapq
 import importlib
 import importlib.metadata
@@ -35,6 +36,7 @@ from queue import Empty, PriorityQueue
 from typing import Any
 from urllib.parse import parse_qs, urlparse
 
+import requests
 from apscheduler.schedulers.background import BackgroundScheduler
 
 import config as _config_mod
@@ -148,7 +150,7 @@ class QueuedMessage:
   data: dict[str, Any]
   hold: int  # seconds message must stay on display
   timeout: int  # seconds message can wait in queue before being discarded
-  indefinite: bool = False  # if True, hold runs until explicitly interrupted
+  indefinite: bool = False  # event-driven hold with a hard deadline
   supersede_tag: str = ''  # if non-empty, enqueue() removes earlier same-tagged messages first
   interrupt: bool = False  # if True, post-set_state re-fire block will re-arm _hold_interrupt to break the new hold
 
@@ -165,8 +167,8 @@ class WebhookMessage:
   # Returned by an integration's handle_webhook() to enqueue a display message
   # triggered by an external HTTP POST. Set interrupt=True to cut the current
   # hold short so this message is shown immediately. Set indefinite=True to
-  # hold until an explicit interrupt (e.g. a stop event) rather than timing
-  # out at hold seconds. Set interrupt_only=True (e.g. for stop events) to
+  # expect an explicit interrupt (e.g. a stop event) and log if hold seconds
+  # elapse without one. Set interrupt_only=True (e.g. for stop events) to
   # fire _hold_interrupt without enqueueing a new message.
   data: dict[str, Any]
   priority: int
@@ -331,7 +333,7 @@ def _discard_is_expected(priority: int) -> bool:
   system working: the board is already showing something more important, and
   the stale message is correctly dropped rather than displayed late.
 
-  The case that motivated this is Plex. webhook.plex holds indefinitely while
+  The case that motivated this is Plex. webhook.plex holds for up to four hours while
   media plays, and contrib.trakt.watching fires every 3 minutes with a 120s
   timeout, so a two-hour film produced roughly forty identical warnings
   describing correct behaviour. (#600)
@@ -394,10 +396,12 @@ def _do_hold(
   while True:
     elapsed = time.monotonic() - hold_start
     remaining = message.hold - elapsed
-    if remaining <= 0 and not message.indefinite:
+    if remaining <= 0:
+      if message.indefinite:
+        logger.info('[hold] %s reached its %ds hold limit without an interrupt', message.name, message.hold)
       break
 
-    next_wake = _HOLD_POLL_INTERVAL if message.indefinite else min(_HOLD_POLL_INTERVAL, remaining)
+    next_wake = min(_HOLD_POLL_INTERVAL, remaining)
     if refresh_fn and refresh_interval:
       time_until_refresh = refresh_interval - (time.monotonic() - last_refresh)
       next_wake = min(next_wake, max(0.0, time_until_refresh))
@@ -494,6 +498,24 @@ def _clear_private_content() -> None:
 
 
 def worker() -> None:
+  """Restart the delivery loop after an unexpected failure, dropping the bad pass."""
+  global _current_hold_supersede_tag, _current_hold_priority
+  while True:
+    try:
+      _delivery_loop()
+    except Exception as exc:  # noqa: BLE001 — last line of defense for unattended displays
+      with _current_hold_lock:
+        _current_hold_supersede_tag = ''
+        _current_hold_priority = None
+      _hold_interrupt.clear()
+      if _board_showing_private and _public_mod.is_public():
+        _public_mod.changed_event().set()
+      logger.exception('Unexpected display worker failure. Retrying in one second.')
+      _health_mod.record_error(_health_mod.VESTABOARD_TARGET, _http.redact(str(exc)))
+      time.sleep(1)
+
+
+def _delivery_loop() -> None:
   # Single worker thread — ensures messages are sent to the Vestaboard
   # sequentially and never overlap. After sending a message, sleeps for
   # `hold` seconds before pulling the next one, giving the physical flaps
@@ -555,7 +577,7 @@ def worker() -> None:
       continue
 
     scheduled = datetime.fromtimestamp(time.time() - (time.monotonic() - message.scheduled_at))
-    hold_desc = f'{message.hold}s (indefinite)' if message.indefinite else f'{message.hold}s'
+    hold_desc = f'{message.hold}s (maximum)' if message.indefinite else f'{message.hold}s'
     quiet_tag = ' [quiet]' if _quiet_mod.is_quiet() else ''
     logger.info(
       'Sending %s%s | scheduled: %s | priority: %d | hold: %s',
@@ -809,10 +831,16 @@ class _RedactSecrets(logging.Filter):
     try:
       message = record.getMessage()
     except Exception:  # noqa: BLE001 — a broken record must not break logging
-      return True
-    # Cheap guard: only the regex-worthy records pay for the substitution.
-    if '://' not in message and '?' not in message:
-      return True
+      message = '[unformattable log record]'
+      record.msg, record.args = message, ()
+    # Format before the handler does, so chained exceptions go through the
+    # same redaction as messages. Standard formatters reuse cached exc_text.
+    if record.exc_info and not record.exc_text:
+      record.exc_text = logging.Formatter().formatException(record.exc_info)
+    if record.exc_text:
+      record.exc_text = _http.redact(record.exc_text)
+    if record.stack_info:
+      record.stack_info = _http.redact(record.stack_info)
     redacted = _http.redact(message)
     if redacted != message:
       record.msg = redacted
@@ -824,7 +852,10 @@ class _DropIcalDiff(logging.Filter):
   """Drop caldav's event-data diff, whatever the configured level."""
 
   def filter(self, record: logging.LogRecord) -> bool:
-    return _ICAL_DIFF_MARKER not in record.getMessage()
+    try:
+      return _ICAL_DIFF_MARKER not in record.getMessage()
+    except Exception:  # noqa: BLE001 — discard unformattable records
+      return False
 
 
 _MAX_WEBHOOK_BODY = 64 * 1024  # 64 KB — generous limit for any webhook payload
@@ -1213,10 +1244,22 @@ def _autogen_webhook_credential(integration: str, cred_name: str) -> None:
   section = (
     f'webhook.credentials.message.{cred_name}' if integration == 'message' else f'webhook.credentials.{cred_name}'
   )
-  _config_mod.write_config_section(
-    section,
-    {'secret_hash': secret_hash, 'webhooks': [integration]},
-  )
+  try:
+    _config_mod.write_config_section(
+      section,
+      {'secret_hash': secret_hash, 'webhooks': [integration]},
+    )
+  except OSError as exc:
+    # Never start a listener with credentials that disappear on restart.
+    path = _config_mod._CONFIG_PATH
+    try:
+      user = getpass.getuser()
+    except OSError, KeyError:
+      user = 'the scheduler user'
+    raise SystemExit(
+      f'Cannot save webhook credentials to {path} as {user} ({exc.strerror or type(exc).__name__}). '
+      'Give this user write access to the file and check that its mount is writable.'
+    ) from None
   logger.info(
     'Webhook credential auto-generated for %r and saved to config.toml '
     'as [%s]. '
@@ -1380,9 +1423,8 @@ def _validate_template(name: str, template: dict[str, Any]) -> None:
   """Validate a single template dict, raising ValueError with a clear message.
 
   Checks: schedule fields (cron str, hold/timeout non-negative int),
-  priority range, truncation value, and that at least one of templates or
-  integration is present. When "webhook": true is set, cron is optional —
-  hold and timeout in the schedule dict still serve as webhook defaults.
+  priority range, truncation value, and a non-empty layout for scheduled jobs.
+  Webhook-only handlers can omit cron and supply their own layouts.
   """
   is_webhook = bool(template.get('webhook', False))
   schedule = template.get('schedule')
@@ -1413,10 +1455,12 @@ def _validate_template(name: str, template: dict[str, Any]) -> None:
         f'{name}: schedule.refresh_interval must be an integer >= {_REFRESH_MIN_INTERVAL}, got {refresh_interval!r}'
       )
 
-  has_templates = 'templates' in template
-  has_integration = 'integration' in template
-  if not has_templates and not has_integration:
-    raise ValueError(f'{name}: must have "templates" and/or "integration"')
+  # Webhook-only handlers such as message build their own layout. Cron jobs
+  # always pass their templates to the renderer, even with an integration.
+  webhook_only = is_webhook and not (isinstance(cron, str) and cron.strip())
+  layouts = template.get('templates')
+  if not (webhook_only and 'integration' in template) and (not isinstance(layouts, list) or not layouts):
+    raise ValueError(f'{name}: "templates" must be a non-empty list')
 
   integration_fn = template.get('integration_fn')
   if integration_fn is not None and not isinstance(integration_fn, str):
@@ -1603,6 +1647,11 @@ def _load_file(
     logger.info('  · %s  disabled', template_name)
 
 
+# Webhook integrations read their templates next to the installed code, even
+# when a user starts the scheduler from an unrelated working directory.
+_BUNDLED_CONTENT = Path(__file__).resolve().parent / 'content' / 'contrib'
+
+
 def _register_webhook_private_flags() -> None:
   """Populate _webhook_private from every content file on disk.
 
@@ -1615,8 +1664,12 @@ def _register_webhook_private_flags() -> None:
   Best-effort: unreadable or malformed files are logged at debug and skipped —
   the load pass that follows reports them at warning level.
   """
-  for directory in ('user', 'contrib'):
-    path = Path('content') / directory
+  # Always include the files the webhook handlers actually read, even if the
+  # working directory contains an unrelated or incomplete content/contrib.
+  paths = [Path('content/user'), Path('content/contrib')]
+  if paths[-1].resolve() != _BUNDLED_CONTENT:
+    paths.append(_BUNDLED_CONTENT)
+  for path in paths:
     if not path.is_dir():
       continue
     for f in sorted(path.glob('*.json')):
@@ -1636,6 +1689,10 @@ def _register_webhook_private_flags() -> None:
         if not template.get('webhook', False) or not isinstance(integration, str):
           continue
         override = _config_mod.get_schedule_override(f'{f.stem}.{template_name}')
+        if 'disabled' in override and _coerce_bool(
+          override['disabled'], f'disabled override for {f.stem}.{template_name}'
+        ):
+          logger.warning('%s.%s: disabled only stops scheduled runs. Webhooks remain active.', f.stem, template_name)
         private = resolve_private(template, override, f'{f.stem}.{template_name}')
         _webhook_private[integration] = _webhook_private.get(integration, False) or private
 
@@ -1676,6 +1733,8 @@ def load_content(
           logger.warning('failed to load %s: %s', f, e)
 
   contrib_path = Path('content') / 'contrib'
+  if not contrib_path.is_dir():
+    contrib_path = _BUNDLED_CONTENT
   if contrib_path.is_dir() and content_enabled:
     for f in sorted(contrib_path.glob('*.json')):
       if _enabled(f.stem):
@@ -1771,6 +1830,71 @@ def _validate_startup(config_path: Path) -> None:
     logger.warning('user content directory is empty — add JSON content files or remove the directory')
 
 
+def _log_thread_error(args: threading.ExceptHookArgs) -> None:
+  if args.exc_type is SystemExit:
+    return
+  if args.exc_value is None:
+    logger.error('Uncaught thread exception: %s', args.exc_type.__name__)
+    return
+  logger.error(
+    'Uncaught exception in %s',
+    args.thread.name if args.thread else 'background thread',
+    exc_info=(args.exc_type, args.exc_value, args.exc_traceback),
+  )
+
+
+def _log_current_message() -> None:
+  """A board outage must not stop scheduled jobs from starting."""
+  logger.info('Current message:')
+  try:
+    message = _vb.get_state()
+  except _vb.EmptyBoardError:
+    logger.info('(no current message)')
+  except (requests.RequestException, json.JSONDecodeError, KeyError, TypeError) as exc:
+    error = _http.redact(str(exc))
+    logger.warning('Could not read the current board message: %s', error)
+    _health_mod.record_error(_health_mod.VESTABOARD_TARGET, error)
+  else:
+    logger.info('%s', message)
+
+
+def _make_scheduler() -> BackgroundScheduler:
+  return BackgroundScheduler(
+    job_defaults={'misfire_grace_time': 300},
+    timezone=_config_mod.get_timezone(),
+  )
+
+
+def _run_preflight(loaded_integrations: set[str]) -> None:
+  from integrations import tmdb
+
+  # TMDb is shared by other integrations, so it has no scheduled job of its own.
+  targets = set(loaded_integrations)
+  if tmdb.is_configured():
+    targets.add('tmdb')
+    _health_mod.register('tmdb')
+  for name in sorted(targets):
+    try:
+      mod = tmdb if name == 'tmdb' else _get_integration(name)
+      if hasattr(mod, 'preflight'):
+        mod.preflight()
+        if name == 'tmdb':
+          _health_mod.record_success(name)
+    except _http.CredentialError as e:
+      # The credential is bad, which is worth surfacing now rather than
+      # whenever this integration's cron next fires — up to a day later for the
+      # daily ones. Recorded as an error so /health reports it and #504
+      # alerting picks it up. Startup deliberately continues: one expired token
+      # should not take the board down. (#503)
+      logger.error('%s', _http.redact(str(e)))
+      _health_mod.record_error(name, _http.redact(str(e)))
+    except Exception as e:  # noqa: BLE001
+      # Anything else — a 500, a timeout, DNS at boot — is not an expired
+      # token. Logged, but not recorded, so /health keeps meaning "your
+      # credential is bad" rather than "something was briefly flaky".
+      logger.warning('preflight for %r failed: %s', name, _http.redact(str(e)))
+
+
 def main() -> None:
   parser = argparse.ArgumentParser(
     prog='e-note-ion',
@@ -1824,8 +1948,6 @@ def main() -> None:
   #   quic (qh3, pulled in via caldav) — "Native peer close: ... keepalive
   #     timeout" for an idle pooled connection being closed, which is normal.
   #
-  # Skipped entirely at DEBUG: an operator who asked for DEBUG wants the
-  # third-party detail too.
   for noisy, floor in _THIRD_PARTY_LOG_FLOORS.items():
     logging.getLogger(noisy).setLevel(floor)
 
@@ -1860,15 +1982,10 @@ def main() -> None:
   version = importlib.metadata.version('e-note-ion')
   logger.info('Starting e-note-ion v%s — %s, %s', version, board_desc, ', '.join(extras))
 
-  logger.info('Current message:')
-  try:
-    logger.info('%s', _vb.get_state())
-  except _vb.EmptyBoardError:
-    logger.info('(no current message)')
-  scheduler = BackgroundScheduler(
-    misfire_grace_time=300,
-    timezone=_config_mod.get_timezone(),
-  )
+  _log_current_message()
+  scheduler = _make_scheduler()
+  previous_hook = threading.excepthook
+  threading.excepthook = _log_thread_error
   load_content(scheduler, content_enabled=content_enabled)
   scheduler.start()
   logger.info('Scheduler started — %d job(s) registered', len(scheduler.get_jobs()))
@@ -1878,26 +1995,10 @@ def main() -> None:
     data = job.args[1]
     if 'integration' in data:
       loaded_integrations.add(data['integration'])
-  for name in loaded_integrations:
-    try:
-      mod = _get_integration(name)
-      if hasattr(mod, 'preflight'):
-        mod.preflight()
-    except _http.CredentialError as e:
-      # The credential is bad, which is worth surfacing now rather than
-      # whenever this integration's cron next fires — up to a day later for the
-      # daily ones. Recorded as an error so /health reports it and #504
-      # alerting picks it up. Startup deliberately continues: one expired token
-      # should not take the board down. (#503)
-      logger.error('%s', _http.redact(str(e)))
-      _health_mod.record_error(name, _http.redact(str(e)))
-    except Exception as e:  # noqa: BLE001
-      # Anything else — a 500, a timeout, DNS at boot — is not an expired
-      # token. Logged, but not recorded, so /health keeps meaning "your
-      # credential is bad" rather than "something was briefly flaky".
-      logger.warning('preflight for %r failed: %s', name, _http.redact(str(e)))
+  _run_preflight(loaded_integrations)
 
-  threading.Thread(target=worker, daemon=True).start()
+  display = threading.Thread(target=worker, daemon=True, name='display')
+  display.start()
   _health_mod.start_periodic_log()
   _health_mod.start_status_watch()
 
@@ -1907,10 +2008,14 @@ def main() -> None:
   try:
     while True:
       time.sleep(1)
+      if not display.is_alive():
+        _health_mod.record_worker_stopped()
   except KeyboardInterrupt:
     _health_mod.stop_periodic_log()
     _health_mod.stop_status_watch()
     scheduler.shutdown()
+  finally:
+    threading.excepthook = previous_hook
 
 
 if __name__ == '__main__':

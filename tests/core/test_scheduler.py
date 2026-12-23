@@ -1,13 +1,14 @@
 import json
 import logging
-import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
 from queue import Empty
 from typing import Any, Generator
 from unittest.mock import MagicMock, patch
 
 import pytest
+import requests
 from apscheduler.schedulers.background import BackgroundScheduler
 
 import integrations.vestaboard as vb
@@ -450,12 +451,16 @@ def test_load_content_user_loaded_when_star(
   sched: BackgroundScheduler, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
   """content_enabled={'*'} loads user files alongside contrib."""
+  monkeypatch.setattr(_mod, '_integrations', {})
+  monkeypatch.setattr(_mod, '_webhook_private', {})
   user_dir = tmp_path / 'content' / 'user'
   user_dir.mkdir(parents=True)
   _make_file(user_dir, 'mine.json')
   monkeypatch.chdir(tmp_path)
   _mod.load_content(sched, content_enabled={'*'})
-  assert len(sched.get_jobs()) == 1
+  ids = {job.id for job in sched.get_jobs()}
+  assert any(job_id.startswith('user.mine.') for job_id in ids)
+  assert any(job_id.startswith('contrib.bart.') for job_id in ids)
 
 
 # --- _load_file schedule overrides ---
@@ -1355,15 +1360,19 @@ def test_validate_template_invalid_truncation_raises() -> None:
 def test_validate_template_no_templates_no_integration_raises() -> None:
   t = _base_template()
   del t['templates']
-  with pytest.raises(ValueError, match='templates.*integration|integration.*templates'):
+  with pytest.raises(ValueError, match='templates'):
     _mod._validate_template('ctx.tmpl', t)
 
 
-def test_validate_template_integration_only_passes() -> None:
+def test_scheduled_integration_requires_a_layout() -> None:
   t = _base_template()
   del t['templates']
   t['integration'] = 'bart'
-  _mod._validate_template('ctx.tmpl', t)
+  with pytest.raises(ValueError, match=r'ctx\.tmpl.*templates'):
+    _mod._validate_template('ctx.tmpl', t)
+  t['templates'] = []
+  with pytest.raises(ValueError, match='templates'):
+    _mod._validate_template('ctx.tmpl', t)
 
 
 def test_validate_template_both_templates_and_integration_passes() -> None:
@@ -1524,13 +1533,8 @@ def test_main_empty_board_on_startup(monkeypatch: pytest.MonkeyPatch, caplog: py
   assert '(no current message)' in caplog.text
 
 
-def test_main_passes_timezone_to_scheduler(monkeypatch: pytest.MonkeyPatch) -> None:
-  from zoneinfo import ZoneInfo
-
-  import config as _config_mod
-
+def test_main_detects_dead_display_worker(monkeypatch: pytest.MonkeyPatch) -> None:
   monkeypatch.setattr('sys.argv', ['e-note-ion'])
-  monkeypatch.setattr(_config_mod, '_config', {'scheduler': {'timezone': 'America/New_York'}})
   mock_sched = _mock_sched()
   with (
     patch.object(_mod, '_validate_startup'),
@@ -1539,19 +1543,84 @@ def test_main_passes_timezone_to_scheduler(monkeypatch: pytest.MonkeyPatch) -> N
     patch('config.get_public_mode', return_value=False),
     patch('config.get_content_enabled', return_value=None),
     patch.object(_mod, 'load_content'),
-    patch('integrations.vestaboard.get_state', return_value=MagicMock(__str__=lambda s: '')),
-    patch('threading.Thread'),
+    patch('integrations.vestaboard.get_state', side_effect=vb.EmptyBoardError('no message')),
+    patch('threading.Thread') as thread,
+    patch('health.record_worker_stopped') as stopped,
     patch('health.start_periodic_log'),
     patch('health.start_status_watch'),
     patch('health.stop_periodic_log'),
-    patch('scheduler.BackgroundScheduler', return_value=mock_sched) as mock_bs,
-    patch('time.sleep', side_effect=KeyboardInterrupt),
+    patch('scheduler.BackgroundScheduler', return_value=mock_sched),
+    patch('time.sleep', side_effect=[None, KeyboardInterrupt]),
   ):
+    thread.return_value.is_alive.return_value = False
     _mod.main()
-  mock_bs.assert_called_once_with(
-    misfire_grace_time=300,
-    timezone=ZoneInfo('America/New_York'),
-  )
+  stopped.assert_called_once()
+
+
+def test_scheduler_applies_grace_to_real_job(monkeypatch: pytest.MonkeyPatch) -> None:
+  from zoneinfo import ZoneInfo
+
+  import config as _config_mod
+
+  monkeypatch.setattr(_config_mod, '_config', {'scheduler': {'timezone': 'America/New_York'}})
+  scheduler = _mod._make_scheduler()
+  job = scheduler.add_job(lambda: None, 'interval', minutes=5)
+  scheduler.start(paused=True)
+  try:
+    assert scheduler.timezone == ZoneInfo('America/New_York')
+    assert job.misfire_grace_time == 300
+  finally:
+    scheduler.shutdown()
+
+
+def test_unreachable_board_at_startup_is_logged_and_recorded(caplog: pytest.LogCaptureFixture) -> None:
+  error = requests.ConnectionError('connection failed at https://example.com/hidden')
+  with patch.object(vb, 'get_state', side_effect=error), patch('health.record_error') as record:
+    _mod._log_current_message()
+  record.assert_called_once_with('vestaboard', 'connection failed at https://example.com/...')
+  assert 'connection failed' in caplog.text
+  assert 'hidden' not in caplog.text
+
+
+@pytest.mark.parametrize('status', [503, 200])
+def test_board_read_handles_exhausted_retries_and_invalid_json(status: int) -> None:
+  response = requests.Response()
+  response.status_code = status
+  response._content = b'{'
+  with (
+    patch('integrations.vestaboard._get_headers', return_value={}),
+    patch('requests.get', return_value=response) as fetch,
+    patch('time.sleep'),
+    patch('health.record_error') as record,
+  ):
+    _mod._log_current_message()
+  assert fetch.call_count == (4 if status == 503 else 1)
+  record.assert_called_once()
+  assert record.call_args.args[0] == 'vestaboard'
+
+
+def test_startup_still_requires_api_key(monkeypatch: pytest.MonkeyPatch) -> None:
+  monkeypatch.setattr(_mod._config_mod, '_config', {})
+  with pytest.raises(ValueError, match='api_key'):
+    _mod._log_current_message()
+
+
+def test_worker_restarts_after_failed_hold(monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture) -> None:
+  monkeypatch.setattr(_mod, '_current_hold_priority', 2)
+  monkeypatch.setattr(_mod, '_current_hold_supersede_tag', 'stale')
+  with (
+    patch.object(_mod, '_delivery_loop', side_effect=[RuntimeError('broken'), KeyboardInterrupt]) as deliver,
+    patch('time.sleep') as sleep,
+    patch('health.record_error') as record,
+    pytest.raises(KeyboardInterrupt),
+  ):
+    _mod.worker()
+  assert deliver.call_count == 2
+  sleep.assert_called_once_with(1)
+  record.assert_called_once_with('vestaboard', 'broken')
+  assert not _mod._current_hold_supersede_tag
+  assert _mod._current_hold_priority is None
+  assert 'Traceback' in caplog.text
 
 
 def test_worker_calls_integration_get_variables() -> None:
@@ -1839,6 +1908,39 @@ def test_validate_startup_passes_with_valid_config(tmp_path: Path, monkeypatch: 
 # --- _do_hold tests ---
 
 
+class HoldClock:
+  """Advance the scheduler clock only when a real hold would block."""
+
+  def __init__(self) -> None:
+    self.now = 0.0
+    self.event: tuple[float, Callable[[], None]] | None = None
+
+  def schedule(self, delay: float, callback: Callable[[], None]) -> None:
+    self.event = self.now + delay, callback
+
+  def wait(self, timeout: float) -> bool:
+    if _mod._hold_interrupt.is_set():
+      return True
+    assert timeout > 0 and self.now < 60, 'hold failed to make progress or exit'
+    end = self.now + timeout
+    if self.event and self.event[0] <= end:
+      self.now, callback = self.event
+      self.event = None
+      callback()
+      if _mod._hold_interrupt.is_set():
+        return True
+    self.now = end
+    return False
+
+
+@pytest.fixture
+def hold_clock(monkeypatch: pytest.MonkeyPatch) -> HoldClock:
+  clock = HoldClock()
+  monkeypatch.setattr(time, 'monotonic', lambda: clock.now)
+  monkeypatch.setattr(_mod._hold_interrupt, 'wait', clock.wait)
+  return clock
+
+
 def _make_message(priority: int, hold: int = 120) -> _mod.QueuedMessage:
   return _mod.QueuedMessage(
     priority=priority,
@@ -1856,7 +1958,7 @@ def _enqueue_priority(priority: int) -> None:
   _mod._queue.put(_make_message(priority))
 
 
-def test_do_hold_runs_full_duration_no_queue(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_do_hold_runs_full_duration_no_queue(hold_clock: HoldClock) -> None:
   """Hold runs to completion when queue is empty."""
   message = _make_message(priority=4, hold=2)
   _mod._hold_interrupt.clear()
@@ -1865,7 +1967,7 @@ def test_do_hold_runs_full_duration_no_queue(monkeypatch: pytest.MonkeyPatch) ->
   assert time.monotonic() - start >= 1.9
 
 
-def test_do_hold_webhook_interrupt_exits_immediately(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_do_hold_webhook_interrupt_exits_immediately(hold_clock: HoldClock) -> None:
   """Webhook interrupt (_hold_interrupt set) exits before full hold."""
   message = _make_message(priority=4, hold=30)
   _mod._hold_interrupt.set()
@@ -1874,7 +1976,7 @@ def test_do_hold_webhook_interrupt_exits_immediately(monkeypatch: pytest.MonkeyP
   assert time.monotonic() - start < 5
 
 
-def test_do_hold_interrupts_after_min_hold(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_do_hold_interrupts_after_min_hold(hold_clock: HoldClock) -> None:
   """After min_hold, a High-priority queued item interrupts a low-priority hold."""
   message = _make_message(priority=4, hold=30)
   _mod._hold_interrupt.clear()
@@ -1885,7 +1987,7 @@ def test_do_hold_interrupts_after_min_hold(monkeypatch: pytest.MonkeyPatch) -> N
   assert elapsed < 10  # exited early, not the full 30s
 
 
-def test_do_hold_not_interrupted_before_min_hold(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_do_hold_not_interrupted_before_min_hold(hold_clock: HoldClock) -> None:
   """High-priority item in queue but min_hold not elapsed — hold runs to completion."""
   message = _make_message(priority=4, hold=2)
   _mod._hold_interrupt.clear()
@@ -1895,7 +1997,7 @@ def test_do_hold_not_interrupted_before_min_hold(monkeypatch: pytest.MonkeyPatch
   assert time.monotonic() - start >= 1.9  # ran the full hold
 
 
-def test_do_hold_no_interrupt_when_current_is_high_priority(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_do_hold_no_interrupt_when_current_is_high_priority(hold_clock: HoldClock) -> None:
   """High-priority current message is never interrupted even with a high-priority waiter."""
   message = _make_message(priority=8, hold=2)
   _mod._hold_interrupt.clear()
@@ -1905,7 +2007,7 @@ def test_do_hold_no_interrupt_when_current_is_high_priority(monkeypatch: pytest.
   assert time.monotonic() - start >= 1.9  # ran the full hold
 
 
-def test_do_hold_no_interrupt_when_queued_item_below_threshold(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_do_hold_no_interrupt_when_queued_item_below_threshold(hold_clock: HoldClock) -> None:
   """Queued item at priority 7 (Elevated) does not interrupt a low-priority hold."""
   message = _make_message(priority=4, hold=2)
   _mod._hold_interrupt.clear()
@@ -1915,7 +2017,7 @@ def test_do_hold_no_interrupt_when_queued_item_below_threshold(monkeypatch: pyte
   assert time.monotonic() - start >= 1.9  # ran the full hold
 
 
-def test_do_hold_calls_refresh_fn_at_interval() -> None:
+def test_do_hold_calls_refresh_fn_at_interval(hold_clock: HoldClock) -> None:
   """refresh_fn is called at least once when refresh_interval elapses during hold."""
   calls: list[None] = []
   message = _make_message(priority=4, hold=2)
@@ -1924,7 +2026,7 @@ def test_do_hold_calls_refresh_fn_at_interval() -> None:
   assert len(calls) >= 1
 
 
-def test_do_hold_refresh_fn_exception_does_not_abort_hold() -> None:
+def test_do_hold_refresh_fn_exception_does_not_abort_hold(hold_clock: HoldClock) -> None:
   """Errors from refresh_fn are logged but the hold still runs to completion."""
 
   def _bad_refresh() -> None:
@@ -1937,7 +2039,7 @@ def test_do_hold_refresh_fn_exception_does_not_abort_hold() -> None:
   assert time.monotonic() - start >= 1.9  # hold completed despite the error
 
 
-def test_do_hold_no_refresh_fn_is_noop() -> None:
+def test_do_hold_no_refresh_fn_is_noop(hold_clock: HoldClock) -> None:
   """Passing no refresh_fn behaves identically to the old signature."""
   message = _make_message(priority=4, hold=2)
   _mod._hold_interrupt.clear()
@@ -2263,24 +2365,26 @@ def _make_indefinite_message(hold: int = 30) -> _mod.QueuedMessage:
   )
 
 
-def test_do_hold_indefinite_does_not_exit_on_time() -> None:
-  """Indefinite hold does not exit at the hold boundary — only on interrupt."""
-  message = _make_indefinite_message(hold=1)
+def test_do_hold_plex_deadline_restarts_after_interrupt(
+  hold_clock: HoldClock, caplog: pytest.LogCaptureFixture
+) -> None:
+  message = _make_indefinite_message(hold=3)
+  message.name = 'webhook.plex'
+  message.priority = 8
   _mod._hold_interrupt.clear()
-  # Fire interrupt after 2s (> 1s hold boundary)
-  t = threading.Timer(2.0, _mod._hold_interrupt.set)
-  t.start()
-  try:
-    start = time.monotonic()
+  hold_clock.schedule(1.0, _mod._hold_interrupt.set)
+  start = time.monotonic()
+  with caplog.at_level('INFO'):
     _mod._do_hold(message, min_hold=0)
-    elapsed = time.monotonic() - start
-    assert elapsed >= 1.9, f'Expected ≥1.9s elapsed, got {elapsed:.2f}s'
-  finally:
-    t.cancel()
-    _mod._hold_interrupt.clear()
+    assert time.monotonic() - start == pytest.approx(1.0)
+    assert 'hold limit' not in caplog.text
+    # A new event gets its full hold, even when its content is unchanged.
+    _mod._do_hold(message, min_hold=0)
+    assert time.monotonic() - start == pytest.approx(4.0)
+    assert 'webhook.plex reached its 3s hold limit' in caplog.text
 
 
-def test_do_hold_indefinite_exits_on_webhook_interrupt() -> None:
+def test_do_hold_indefinite_exits_on_webhook_interrupt(hold_clock: HoldClock) -> None:
   """Indefinite hold exits promptly when _hold_interrupt is set."""
   message = _make_indefinite_message(hold=30)
   _mod._hold_interrupt.set()
@@ -2289,7 +2393,7 @@ def test_do_hold_indefinite_exits_on_webhook_interrupt() -> None:
   assert time.monotonic() - start < 5
 
 
-def test_do_hold_indefinite_exits_on_priority_interrupt() -> None:
+def test_do_hold_indefinite_exits_on_priority_interrupt(hold_clock: HoldClock) -> None:
   """Indefinite hold at low priority exits after min_hold when high-priority item enqueued."""
   message = _make_indefinite_message(hold=30)
   _mod._hold_interrupt.clear()
@@ -2300,7 +2404,7 @@ def test_do_hold_indefinite_exits_on_priority_interrupt() -> None:
   assert elapsed < 10, f'Expected early exit, got {elapsed:.2f}s'
 
 
-def test_do_hold_non_indefinite_unchanged() -> None:
+def test_do_hold_non_indefinite_unchanged(hold_clock: HoldClock) -> None:
   """Timed (non-indefinite) hold still exits at its hold duration."""
   message = _make_message(priority=4, hold=2)
   _mod._hold_interrupt.clear()
@@ -2309,7 +2413,7 @@ def test_do_hold_non_indefinite_unchanged() -> None:
   assert time.monotonic() - start >= 1.9
 
 
-def test_do_hold_quiet_to_wake_sends_virtual_state() -> None:
+def test_do_hold_quiet_to_wake_sends_virtual_state(hold_clock: HoldClock) -> None:
   """When quiet mode deactivates during a hold, virtual state is sent to
   the board immediately without breaking the hold."""
   import quiet as quiet_mod
@@ -2321,8 +2425,7 @@ def test_do_hold_quiet_to_wake_sends_virtual_state() -> None:
   _mod._hold_interrupt.clear()
 
   # Deactivate quiet after 1s so the hold detects the transition mid-hold
-  t = threading.Timer(1.0, lambda: setattr(quiet_mod, '_active', False))
-  t.start()
+  hold_clock.schedule(1.0, lambda: setattr(quiet_mod, '_active', False))
   try:
     with patch('integrations.vestaboard.set_state_raw') as mock_raw:
       start = time.monotonic()
@@ -2335,7 +2438,6 @@ def test_do_hold_quiet_to_wake_sends_virtual_state() -> None:
     # Virtual state was consumed
     assert quiet_mod.get_virtual_state() is None
   finally:
-    t.cancel()
     quiet_mod._active = False
     quiet_mod._virtual_state = None
 
@@ -2427,7 +2529,7 @@ def test_known_integrations_covers_all_integration_modules() -> None:
   from pathlib import Path
 
   integrations_dir = Path(importlib.import_module('integrations').__file__).parent  # type: ignore[arg-type]
-  _util_modules = {'__init__', 'vestaboard', 'http', 'color', 'google', 'media', 'tmdb', 'calendar_schedule'}
+  _util_modules = {'__init__', 'vestaboard', 'http', 'color', 'google', 'oauth', 'media', 'tmdb', 'calendar_schedule'}
   modules = {p.stem for p in integrations_dir.glob('*.py') if p.stem not in _util_modules}
   missing = modules - _mod._KNOWN_INTEGRATIONS
   assert not missing, f'Integrations missing from _KNOWN_INTEGRATIONS: {missing}'
@@ -2526,6 +2628,7 @@ def test_load_file_warns_and_skips_unknown_integration(
     'templates': {
       'test': {
         'integration': 'notreal',
+        'templates': [{'format': ['UNKNOWN']}],
         'schedule': {'cron': '0 8 * * *', 'hold': 60, 'timeout': 120},
         'priority': 5,
       }
@@ -2635,7 +2738,7 @@ def test_worker_wake_no_virtual_state_is_noop() -> None:
 # --- public mode: clear private content on activation ---
 
 
-def test_do_hold_breaks_on_public_activation_with_private_content() -> None:
+def test_do_hold_breaks_on_public_activation_with_private_content(hold_clock: HoldClock) -> None:
   """Public mode activation while board shows private content exits the hold early."""
   import public as public_mod
 
@@ -2644,20 +2747,18 @@ def test_do_hold_breaks_on_public_activation_with_private_content() -> None:
   _mod._board_showing_private = True
   public_mod._changed.clear()
 
-  t = threading.Timer(1.0, public_mod._changed.set)
-  t.start()
+  hold_clock.schedule(1.0, public_mod._changed.set)
   try:
     start = time.monotonic()
     _mod._do_hold(message, min_hold=0)
     elapsed = time.monotonic() - start
     assert elapsed < 5, f'Expected early exit, got {elapsed:.2f}s'
   finally:
-    t.cancel()
     _mod._board_showing_private = True
     public_mod._changed.clear()
 
 
-def test_do_hold_ignores_public_activation_with_non_private_content() -> None:
+def test_do_hold_ignores_public_activation_with_non_private_content(hold_clock: HoldClock) -> None:
   """Public mode activation while board shows non-private content does not break the hold."""
   import public as public_mod
 
@@ -2666,15 +2767,13 @@ def test_do_hold_ignores_public_activation_with_non_private_content() -> None:
   _mod._board_showing_private = False
   public_mod._changed.clear()
 
-  t = threading.Timer(1.0, public_mod._changed.set)
-  t.start()
+  hold_clock.schedule(1.0, public_mod._changed.set)
   try:
     start = time.monotonic()
     _mod._do_hold(message, min_hold=0)
     elapsed = time.monotonic() - start
     assert elapsed >= 2.5, f'Expected full hold, got {elapsed:.2f}s'
   finally:
-    t.cancel()
     _mod._board_showing_private = True
     public_mod._changed.clear()
 
@@ -2975,8 +3074,11 @@ def test_worker_skips_private_webhook_message_without_registry(monkeypatch: pyte
   mock_set.assert_not_called()
 
 
-def test_register_webhook_private_flags_ignores_content_enabled(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_register_webhook_private_flags_ignores_content_enabled(
+  monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
   """Private flags register for every webhook template on disk, loaded or not."""
+  monkeypatch.chdir(tmp_path)
   monkeypatch.setattr(_mod, '_webhook_private', {})
   monkeypatch.setattr(_mod._config_mod, 'get_schedule_override', lambda template_id: {})
   _mod._register_webhook_private_flags()
@@ -3001,7 +3103,7 @@ def test_register_webhook_private_flags_skips_malformed_files(
           'notification': {
             'webhook': True,
             'private': True,
-            'integration': 'notion',
+            'integration': 'custom',
             'priority': 5,
             'schedule': {'hold': 60, 'timeout': 60},
           }
@@ -3013,10 +3115,14 @@ def test_register_webhook_private_flags_skips_malformed_files(
   monkeypatch.setattr(_mod, '_webhook_private', {})
   monkeypatch.setattr(_mod._config_mod, 'get_schedule_override', lambda template_id: {})
   _mod._register_webhook_private_flags()
-  assert _mod._webhook_private == {'notion': True}
+  assert _mod._webhook_private['custom'] is True
+  # Local files must not hide the shipped templates used by the webhook handlers.
+  assert _mod._webhook_private['plex'] is True
 
 
-def test_register_webhook_private_flags_honors_override(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+def test_register_webhook_private_flags_honors_override(
+  monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
   """A config override of private = false is respected during registration."""
   content = tmp_path / 'content'
   (content / 'contrib').mkdir(parents=True)
@@ -3037,9 +3143,12 @@ def test_register_webhook_private_flags_honors_override(monkeypatch: pytest.Monk
   )
   monkeypatch.chdir(tmp_path)
   monkeypatch.setattr(_mod, '_webhook_private', {})
-  monkeypatch.setattr(_mod._config_mod, 'get_schedule_override', lambda template_id: {'private': False})
+  monkeypatch.setattr(
+    _mod._config_mod, 'get_schedule_override', lambda template_id: {'private': False, 'disabled': True}
+  )
   _mod._register_webhook_private_flags()
-  assert _mod._webhook_private == {'plex': False}
+  assert _mod._webhook_private['plex'] is False
+  assert 'plex.now_playing: disabled only stops scheduled runs' in caplog.text
 
 
 def test_resolve_private_override_precedence() -> None:

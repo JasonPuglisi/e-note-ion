@@ -10,7 +10,7 @@ from datetime import datetime
 import pytest
 
 import integrations.trakt as trakt
-from integrations.http import fetch_with_retry
+from integrations.http import fetch_with_retry, user_agent
 
 pytestmark = [
   pytest.mark.integration,
@@ -19,12 +19,22 @@ pytestmark = [
 ]
 
 
-def test_calendar_live() -> None:
+@pytest.fixture
+def public_headers() -> dict[str, str]:
+  return {
+    'Content-Type': 'application/json',
+    'trakt-api-version': '2',
+    'trakt-api-key': os.environ['TRAKT_CLIENT_ID'],
+    'User-Agent': user_agent(),
+  }
+
+
+def test_calendar_live(public_headers: dict[str, str]) -> None:
   # One past day keeps the response small and avoids depending on upcoming shows.
   response = fetch_with_retry(
     'GET',
     f'{trakt._TRAKT_API_BASE}/calendars/all/shows/2025-01-15/1',
-    headers=trakt._app_headers(os.environ['TRAKT_CLIENT_ID']),
+    headers=public_headers,
     timeout=10,
   )
   response.raise_for_status()
@@ -34,18 +44,20 @@ def test_calendar_live() -> None:
     assert datetime.fromisoformat(entry['first_aired']).tzinfo is not None
     assert isinstance(entry['show']['title'], str)
     assert isinstance(entry['show']['ids']['trakt'], int)
+    assert isinstance(entry['show']['ids'].get('tmdb'), int | None)
     episode = entry['episode']
     assert isinstance(episode['number'], int)
-    assert isinstance(episode['season'], int)
+    assert isinstance(episode.get('season'), int | None)
     assert isinstance(episode.get('title'), str | None)
-    assert isinstance(episode['ids'], dict)
+    assert isinstance(episode['ids'].get('tvdb'), int | None)
+    assert isinstance(episode['ids'].get('imdb'), str | None)
 
 
-def test_movie_live() -> None:
+def test_movie_live(public_headers: dict[str, str]) -> None:
   response = fetch_with_retry(
     'GET',
     f'{trakt._TRAKT_API_BASE}/movies/1',
-    headers=trakt._app_headers(os.environ['TRAKT_CLIENT_ID']),
+    headers=public_headers,
     timeout=10,
   )
   response.raise_for_status()

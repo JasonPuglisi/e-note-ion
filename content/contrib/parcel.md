@@ -29,12 +29,12 @@ api_key = "your-parcel-api-key"
 
 ## Display
 
-The delivery with the earliest expected date is shown. Ties go alphabetically by
+Out for delivery comes first, then failed attempts and exceptions, then the earliest expected date. Ties go alphabetically by
 name, and deliveries without a date come last. The template is skipped when
 nothing is active.
 
-Row 1 is `ON THE WAY` for every active delivery, including ones waiting for
-pickup or not yet with the carrier. The square is the carrier:
+Failed attempts and exceptions show `[R] DELIVERY`. Other deliveries show
+`ON THE WAY` with a square for the carrier:
 
 | Carrier | Color |
 |---|---|
@@ -42,8 +42,8 @@ pickup or not yet with the carrier. The square is the carrier:
 | UPS | `[O]` orange |
 | FedEx | `[V]` violet |
 | DHL | `[Y]` yellow |
-| Amazon (`amzl…` codes) | `[B]` blue |
-| OnTrac (`laser` code) | `[B]` blue |
+| Amazon (`amzl…`, `amship…`, `swiship`) | `[B]` blue |
+| OnTrac (`laser`, `ont`) | `[B]` blue |
 | All others | `[O]` orange |
 
 Row 3 is when to expect it:
@@ -51,7 +51,9 @@ Row 3 is when to expect it:
 | Shown | Meaning |
 |---|---|
 | `DELIVERING` | Out for delivery |
-| `TODAY` | Expected today, or overdue |
+| `TODAY` | Expected today |
+| `OVERDUE` | Past the expected date |
+| `FAILED ATTEMPT`, `EXCEPTION` | Check the carrier for details |
 | `TOMORROW`, `IN N DAYS` | Expected later |
 | blank | No expected date |
 
@@ -65,7 +67,7 @@ Change any of these with a
 [schedule override](../README.md#schedule-overrides). Parcel allows 20 requests
 an hour. Results are cached for 30 minutes, so checking more often doesn't help.
 
-If Parcel can't be reached, the last result is shown again, however old it is.
+If Parcel can't be reached, the last result is used for up to 12 hours.
 
 ## Keeping data current
 
@@ -73,5 +75,6 @@ If Parcel can't be reached, the last result is shown again, however old it is.
   using codes from https://api.parcel.app/external/supported_carriers.json.
 - **API:** https://parcel.app/help/api-view-deliveries.html. The integration
   calls `/external/deliveries/?filter_mode=active` and treats status codes 2 (in
-  transit), 3 (awaiting pickup), 4 (out for delivery) and 8 (info received) as
+  transit), 3 (awaiting pickup), 4 (out for delivery), 6 (failed attempt),
+  7 (exception) and 8 (info received) as
   active.

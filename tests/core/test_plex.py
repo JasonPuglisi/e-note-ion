@@ -1,3 +1,4 @@
+from collections.abc import Iterator
 from typing import Any
 from unittest.mock import patch
 
@@ -60,7 +61,7 @@ def _clear_tmdb_caches() -> None:
 
 
 @pytest.fixture(autouse=True)
-def _reset_plex_state(monkeypatch: pytest.MonkeyPatch) -> None:
+def _reset_plex_state(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
   """Reset all state and cancel any pending timers before each test."""
   for attr in ('_pending_play_timer', '_pending_pause_timer', '_pending_stop_timer'):
     timer = getattr(_plex, attr)
@@ -72,6 +73,10 @@ def _reset_plex_state(monkeypatch: pytest.MonkeyPatch) -> None:
   monkeypatch.setattr(_plex, '_pending_stop_timer', None)
   monkeypatch.setattr(_plex, '_pending_stop_data', None)
   monkeypatch.setattr(_plex, '_saved_stop_data', None)
+  yield
+  # Cancel before monkeypatch restores the previous timer references. Otherwise
+  # a delayed stop can interrupt an unrelated scheduler or webhook test.
+  _plex._cancel_pending_timers()
 
 
 @pytest.fixture()

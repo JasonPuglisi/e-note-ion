@@ -1,14 +1,25 @@
 name: Auto Release
 
 on:
-  push:
+  workflow_run:
+    workflows: [CI]
     branches: [main]
+    types: [completed]
+
+# Preserve every version even if several CI runs finish during an image build.
+concurrency:
+  group: publish-main
+  queue: max
 
 permissions: {}
 
 jobs:
   release:
     name: Create release on version bump
+    if: >-
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.head_repository.full_name == github.repository &&
+      github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
 
     permissions:
@@ -16,40 +27,22 @@ jobs:
 
     outputs:
       tag: ${{ steps.create.outputs.tag }}
+      latest: ${{ steps.create.outputs.latest }}
 
     steps:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 2
+          # workflow_run sets github.sha to the *current* default branch tip.
+          ref: ${{ github.event.workflow_run.head_sha }}
+          fetch-depth: 0
+          persist-credentials: false
 
-      - name: Check for version bump
-        id: version
-        run: |
-          current=$(grep '^version = ' pyproject.toml | sed 's/version = "\(.*\)"/\1/')
-          previous=$(git show HEAD~1:pyproject.toml 2>/dev/null \
-            | grep '^version = ' | sed 's/version = "\(.*\)"/\1/')
-          echo "current=$current" >> "$GITHUB_OUTPUT"
-          if [ "$current" != "$previous" ] && [ -n "$current" ]; then
-            echo "changed=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "changed=false" >> "$GITHUB_OUTPUT"
-          fi
-
-      - name: Create release
+      - name: Create or resume release
         id: create
-        if: steps.version.outputs.changed == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          tag="v${{ steps.version.outputs.current }}"
-          if gh release view "$tag" &>/dev/null; then
-            echo "Release $tag already exists, skipping."
-            echo "tag=" >> "$GITHUB_OUTPUT"
-          else
-            gh release create "$tag" --generate-notes --title "$tag"
-            echo "tag=$tag" >> "$GITHUB_OUTPUT"
-          fi
+        run: bash scripts/release-tag.sh
 
   build:
     name: Build and push Docker image
@@ -65,7 +58,7 @@ jobs:
     uses: ./.github/workflows/release.yml
     with:
       tag: ${{ needs.release.outputs.tag }}
-    secrets: inherit
+      latest: ${{ needs.release.outputs.latest == 'true' }}
 
   publish-pypi:
     name: Build and publish to PyPI
@@ -82,7 +75,8 @@ jobs:
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ needs.release.outputs.tag }}
+          ref: ${{ github.event.workflow_run.head_sha }}
+          persist-credentials: false
 
       - name: Set up uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
@@ -92,3 +86,6 @@ jobs:
 
       - name: Publish to PyPI
         uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
+        with:
+          # A retry can encounter either or both files from a partial release.
+          skip-existing: true

@@ -35,13 +35,14 @@
 #                   webhook handler. Can also be set manually.
 
 import logging
+import math
 from datetime import date, datetime, timezone
 from typing import Any
 
 import requests
 
 from exceptions import IntegrationDataUnavailableError
-from integrations.http import CacheEntry, fetch_with_retry, user_agent
+from integrations.http import CacheEntry, cached_fallback, fetch_with_retry, user_agent
 from scheduler import WebhookMessage
 
 logger = logging.getLogger(__name__)
@@ -53,6 +54,7 @@ _FORECAST_URL = 'https://api.open-meteo.com/v1/forecast'
 # TTL matches NDBC's ~hourly update cadence.
 _CACHE_TTL = 3600
 
+_MAX_STALE = 3 * 3600
 _cache: CacheEntry | None = None
 
 # Condition scoring thresholds based on recreational dive operator consensus.
@@ -143,52 +145,60 @@ def _condition_color(
   return ('[G]', '[Y]', '[R]')[score]
 
 
-def _parse_ndbc(text: str) -> dict[str, float | None]:
-  """Parse NOAA NDBC standard meteorological text file.
+_BuoyReading = tuple[dict[str, float | None], float]
 
-  Extracts the most recent data row (last non-comment line). Fields with
-  value 'MM' (NDBC's missing-data sentinel) are returned as None.
 
-  Returns a dict with keys: wave_height_m, period_s, wind_speed_ms,
-  wind_dir_deg, water_temp_c.
-  """
-  headers: list[str] | None = None
-  last_row: list[str] | None = None
-
-  for line in text.splitlines():
-    if line.startswith('#'):
-      if headers is None:
-        # First comment line contains column names; strip the leading '#'.
-        headers = line[1:].split()
-      # Second comment line is units — skip.
-      continue
-    if line.strip():
-      last_row = line.split()
-
-  if headers is None or last_row is None:
-    raise IntegrationDataUnavailableError('Dive conditions: could not parse NDBC data — unexpected file format')
-
-  row = dict(zip(headers, last_row))
-
-  def _field(key: str) -> float | None:
-    val = row.get(key, 'MM')
-    if val == 'MM':
-      return None
-    try:
-      return float(val)
-    except ValueError:
-      return None
-
-  return {
-    'wave_height_m': _field('WVHT'),
-    'period_s': _field('DPD'),
-    'wind_speed_ms': _field('WSPD'),
-    'wind_dir_deg': _field('WDIR'),
-    'water_temp_c': _field('WTMP'),
+def _parse_ndbc(text: str) -> _BuoyReading:
+  """Read each field from its newest observation and limit how long the result can be cached."""
+  fields = {
+    'WVHT': 'wave_height_m',
+    'DPD': 'period_s',
+    'WSPD': 'wind_speed_ms',
+    'WDIR': 'wind_dir_deg',
+    'WTMP': 'water_temp_c',
   }
+  values: dict[str, float | None] = dict.fromkeys(fields.values())
+  now = datetime.now(timezone.utc)
+  headers: list[str] = []
+  oldest_age = 0.0
+  # NOAA orders rows newest first. A buoy can report wind more often than waves.
+  for line in text.splitlines():
+    if line.startswith('#YY'):
+      headers = line[1:].split()
+    if not headers or not line.strip() or line.startswith('#'):
+      continue
+    parts = line.split()
+    if len(parts) < 5:
+      continue
+    try:
+      year, month, day, hour, minute = map(int, parts[:5])
+      observed = datetime(year, month, day, hour, minute, tzinfo=timezone.utc)
+    except ValueError, OverflowError:
+      continue
+    age = (now - observed).total_seconds()
+    if age > _MAX_STALE:
+      break
+    if age < 0:
+      continue
+    row = dict(zip(headers, parts))
+    for column, field in fields.items():
+      if values[field] is not None:
+        continue
+      try:
+        value = float(row.get(column, 'MM'))
+      except ValueError:
+        continue
+      if math.isfinite(value):
+        values[field] = value
+        oldest_age = age
+    if None not in values.values():
+      break
+  if all(value is None for value in values.values()):
+    raise IntegrationDataUnavailableError('Dive conditions: could not parse NDBC data from the last 3 hours')
+  return values, _MAX_STALE - oldest_age
 
 
-def _fetch_ndbc(station_id: str) -> dict[str, float | None]:
+def _fetch_ndbc(station_id: str) -> _BuoyReading:
   """Fetch and parse the NDBC standard meteorological file for a station."""
   url = f'{_NDBC_BASE_URL}/{station_id}.txt'
   try:
@@ -290,9 +300,10 @@ def get_variables() -> dict[str, list[list[str]]]:
     logger.debug('Dive conditions: cache hit')
     return _cache.value
 
+  remaining = None
   try:
     if station_id:
-      data = _fetch_ndbc(station_id)
+      data, remaining = _fetch_ndbc(station_id)
     else:
       try:
         lat = float(_config_mod.get('diving', 'latitude'))
@@ -303,9 +314,9 @@ def get_variables() -> dict[str, list[list[str]]]:
         )
       data = _fetch_openmeteo(lat, lon)
   except IntegrationDataUnavailableError:
-    if _cache is not None:
+    if (fallback := cached_fallback(_cache, _MAX_STALE)) is not None:
       logger.warning('Dive conditions: fetch failed — serving stale cache')
-      return _cache.value
+      return fallback
     raise
 
   color = _condition_color(data['wave_height_m'], data['wind_speed_ms'], data['period_s'])
@@ -329,7 +340,7 @@ def get_variables() -> dict[str, list[list[str]]]:
     'swell': [[swell]],
     'wind': [[wind]],
   }
-  _cache = CacheEntry(result)
+  _cache = CacheEntry(result, max_age=remaining)
   return result
 
 
@@ -346,14 +357,16 @@ def get_variables_last_dive() -> dict[str, list[list[str]]]:
 
   raw = _config_mod.get_optional('diving', 'last_dived_on')
   if not raw:
-    raise IntegrationDataUnavailableError('Dive conditions: last_dived_on not set — send a webhook to record a dive')
+    raise IntegrationDataUnavailableError(
+      'Dive conditions: last_dived_on not set — send a webhook to record a dive', expected=True
+    )
 
   try:
     last_dive = date.fromisoformat(raw)
   except ValueError:
     raise IntegrationDataUnavailableError(f'Dive conditions: last_dived_on {raw!r} is not a valid YYYY-MM-DD date')
 
-  today = datetime.now(timezone.utc).date()
+  today = _config_mod.today()
   days = max(0, (today - last_dive).days)
 
   if days == 0:

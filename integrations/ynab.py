@@ -19,7 +19,7 @@ from datetime import date
 import requests
 
 from exceptions import IntegrationDataUnavailableError
-from integrations.http import CacheEntry, fetch_with_retry, raise_for_credentials, user_agent
+from integrations.http import CacheEntry, cached_fallback, fetch_with_retry, raise_for_credentials, user_agent
 
 logger = logging.getLogger(__name__)
 
@@ -28,6 +28,7 @@ _BASE_URL = 'https://api.ynab.com/v1'
 # Cache TTL: 30 minutes. Account balances change infrequently.
 _CACHE_TTL = 30 * 60
 
+_MAX_STALE = 24 * 3600
 _cache: CacheEntry | None = None
 _resolved_budget_id: str | None = None
 
@@ -117,7 +118,7 @@ def _fmt_pct(delta: int, start: int) -> str:
     sign = '+' if delta >= 0 else '-'
     return f'{sign}$0'
 
-  pct = (delta / start) * 100
+  pct = (delta / abs(start)) * 100
   rounded = round(pct, 1)
 
   if rounded == 0:
@@ -145,7 +146,7 @@ def _resolve_budget_id(api_key: str) -> str:
   try:
     resp = fetch_with_retry(
       'GET',
-      f'{_BASE_URL}/budgets',
+      f'{_BASE_URL}/plans',
       headers=_headers(api_key),
       timeout=10,
     )
@@ -153,7 +154,7 @@ def _resolve_budget_id(api_key: str) -> str:
   except requests.RequestException as e:
     raise IntegrationDataUnavailableError(f'YNAB: failed to list budgets — {e}') from None
 
-  budgets = [b for b in resp.json().get('data', {}).get('budgets', []) if not b.get('deleted')]
+  budgets = [b for b in resp.json().get('data', {}).get('plans', []) if not b.get('deleted')]
   if not budgets:
     raise IntegrationDataUnavailableError('YNAB: no budgets found')
   if len(budgets) > 1:
@@ -188,15 +189,15 @@ def get_variables() -> dict[str, list[list[str]]]:
   try:
     accounts_resp = fetch_with_retry(
       'GET',
-      f'{_BASE_URL}/budgets/{budget_id}/accounts',
+      f'{_BASE_URL}/plans/{budget_id}/accounts',
       headers=hdrs,
       timeout=10,
     )
     accounts_resp.raise_for_status()
   except requests.RequestException as e:
-    if _cache is not None:
+    if (fallback := cached_fallback(_cache, _MAX_STALE)) is not None:
       logger.warning('YNAB: accounts request failed — serving stale cache — %s', e)
-      return _cache.value
+      return fallback
     raise IntegrationDataUnavailableError(f'YNAB: accounts request failed — {e}') from None
 
   accounts_data = accounts_resp.json().get('data', {}).get('accounts', [])
@@ -205,20 +206,20 @@ def get_variables() -> dict[str, list[list[str]]]:
   net_worth = sum(a['balance'] for a in accounts_data if not a.get('closed') and not a.get('deleted'))
 
   # Fetch transactions since the same calendar day one month ago
-  lookback = _same_day_last_month(date.today()).isoformat()
+  lookback = _same_day_last_month(_config_mod.today()).isoformat()
   try:
     txn_resp = fetch_with_retry(
       'GET',
-      f'{_BASE_URL}/budgets/{budget_id}/transactions',
+      f'{_BASE_URL}/plans/{budget_id}/transactions',
       headers=hdrs,
       params={'since_date': lookback},
       timeout=10,
     )
     txn_resp.raise_for_status()
   except requests.RequestException as e:
-    if _cache is not None:
+    if (fallback := cached_fallback(_cache, _MAX_STALE)) is not None:
       logger.warning('YNAB: transactions request failed — serving stale cache — %s', e)
-      return _cache.value
+      return fallback
     raise IntegrationDataUnavailableError(f'YNAB: transactions request failed — {e}') from None
 
   transactions = txn_resp.json().get('data', {}).get('transactions', [])
@@ -253,5 +254,5 @@ def preflight() -> None:
   import config as _config_mod
 
   api_key = _config_mod.get('ynab', 'api_key')
-  r = fetch_with_retry('GET', f'{_BASE_URL}/budgets', headers=_headers(api_key), timeout=10)
+  r = fetch_with_retry('GET', f'{_BASE_URL}/plans', headers=_headers(api_key), timeout=10)
   raise_for_credentials(r, 'ynab')

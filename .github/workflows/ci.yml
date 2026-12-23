@@ -53,6 +53,14 @@ jobs:
       - name: Run tests with coverage
         run: uv run pytest --cov --cov-report=term --cov-report=xml
 
+      - name: Load every template from the installed wheel
+        run: |
+          uv build --out-dir "$RUNNER_TEMP/dist"
+          wheel=("$RUNNER_TEMP"/dist/*.whl)
+          mkdir "$RUNNER_TEMP/empty"
+          cd "$RUNNER_TEMP/empty"
+          uv run --no-project --isolated --python 3.14 --with "${wheel[0]}" python -I "$GITHUB_WORKSPACE/scripts/wheel-smoke.py"
+
       - name: Upload coverage artifact
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

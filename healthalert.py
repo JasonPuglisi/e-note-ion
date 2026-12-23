@@ -69,6 +69,9 @@ def _send(url: str, secret: str, previous: str, current: str, summary: dict[str,
     for name, detail in (summary.get('integrations') or {}).items()
     if detail.get('status') not in ('healthy', 'unknown')
   }
+  board = summary.get('vestaboard')
+  if board and board.get('status') not in ('healthy', 'unknown'):
+    unhealthy['vestaboard'] = board
   payload = {
     'previous': previous,
     'current': current,

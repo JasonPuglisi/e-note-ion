@@ -40,7 +40,7 @@ def _txn(amount: int, *, deleted: bool = False) -> dict:
 
 def _budgets_response(budgets: list[dict]) -> MagicMock:
   resp = MagicMock()
-  resp.json.return_value = {'data': {'budgets': budgets}}
+  resp.json.return_value = {'data': {'plans': budgets}}
   resp.raise_for_status = MagicMock()
   return resp
 
@@ -127,6 +127,8 @@ def test_same_day_last_month(today: date, expected: date) -> None:
   'delta,start,expected',
   [
     (2600, 100_000, '+2.6%'),
+    (2600, -100_000, '+2.6%'),
+    (-2600, -100_000, '-2.6%'),
     (-300, 100_000, '-0.3%'),
     (3000, 100_000, '+3%'),
     (0, 100_000, '+0%'),
@@ -143,6 +145,17 @@ def test_fmt_pct(delta: int, start: int, expected: str) -> None:
 # ---------------------------------------------------------------------------
 # get_variables
 # ---------------------------------------------------------------------------
+
+
+def test_lookback_uses_scheduler_date(monkeypatch: pytest.MonkeyPatch, sydney_midnight: None) -> None:
+  import config as _config_mod
+
+  monkeypatch.setattr(_config_mod, '_config', _patched_config())
+  monkeypatch.setattr(ynab, '_cache', None)
+  monkeypatch.setattr(ynab, '_resolved_budget_id', None)
+  with patch('integrations.ynab.fetch_with_retry', _mock_fetch([_account(100_000)], [])) as fetch:
+    ynab.get_variables()
+  assert fetch.call_args.kwargs['params']['since_date'] == '2026-08-21'
 
 
 def test_get_variables_positive_delta(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -288,7 +301,8 @@ def test_api_error_no_cache(monkeypatch: pytest.MonkeyPatch) -> None:
   ynab._resolved_budget_id = None
 
 
-def test_api_error_serves_stale_cache(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize('expired', [False, True])
+def test_api_error_serves_stale_cache(monkeypatch: pytest.MonkeyPatch, expired: bool) -> None:
   import config as _config_mod
 
   monkeypatch.setattr(_config_mod, '_config', _patched_config())
@@ -299,12 +313,18 @@ def test_api_error_serves_stale_cache(monkeypatch: pytest.MonkeyPatch) -> None:
     'delta': [['+5%']],
   }
   ynab._cache = CacheEntry(stale_value)
-  ynab._cache.cached_at = time.monotonic() - ynab._CACHE_TTL - 1
+  ynab._cache.cached_at = time.monotonic() - (ynab._MAX_STALE if expired else ynab._CACHE_TTL) - 1
 
   with patch(
     'integrations.ynab.fetch_with_retry',
     side_effect=_requests.ConnectionError('refused'),
   ):
+    if expired:
+      with pytest.raises(IntegrationDataUnavailableError) as exc:
+        ynab.get_variables()
+      assert not exc.value.expected
+      ynab._cache = None
+      return
     result = ynab.get_variables()
 
   assert result == stale_value
@@ -389,9 +409,14 @@ def test_auto_detect_single_budget(monkeypatch: pytest.MonkeyPatch) -> None:
 
   responses = [budgets_resp, _accounts_response(accounts), _txn_response(transactions)]
 
-  with patch('integrations.ynab.fetch_with_retry', MagicMock(side_effect=responses)):
+  with patch('integrations.ynab.fetch_with_retry', side_effect=responses) as fetch:
     result = ynab.get_variables()
 
+  assert [call.args[1] for call in fetch.call_args_list] == [
+    'https://api.ynab.com/v1/plans',
+    'https://api.ynab.com/v1/plans/auto-id/accounts',
+    'https://api.ynab.com/v1/plans/auto-id/transactions',
+  ]
   assert result['amount'] == [['$50K']]
   ynab._cache = None
   ynab._resolved_budget_id = None
@@ -437,7 +462,7 @@ def test_auto_detect_no_budgets_errors(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def test_auto_detect_cached_on_second_call(monkeypatch: pytest.MonkeyPatch) -> None:
-  """Second call should reuse the resolved budget ID, not hit /budgets again."""
+  """Second call should reuse the resolved budget ID, not hit /plans again."""
   import config as _config_mod
 
   monkeypatch.setattr(_config_mod, '_config', _patched_config(include_budget_id=False))
@@ -456,7 +481,7 @@ def test_auto_detect_cached_on_second_call(monkeypatch: pytest.MonkeyPatch) -> N
   # Expire the data cache but keep the resolved budget ID
   ynab._cache = None
 
-  # Second call: only accounts + transactions = 2 requests (no /budgets)
+  # Second call: only accounts + transactions = 2 requests (no /plans)
   responses_2 = [_accounts_response(accounts), _txn_response(transactions)]
   mock = MagicMock(side_effect=responses_2)
   with patch('integrations.ynab.fetch_with_retry', mock):

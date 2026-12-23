@@ -17,7 +17,7 @@ from exceptions import IntegrationDataUnavailableError
 @pytest.fixture(autouse=True)
 def reset_trakt_state() -> None:
   """Reset module-level state between tests."""
-  trakt._auth_started = False
+  trakt._device_flow = trakt._oauth.DeviceFlow('trakt-auth')
   trakt._calendar_cache = None
   trakt._next_up_cache = None
   trakt._last_watching_vars = None
@@ -202,6 +202,7 @@ def test_preflight_refresh_failure_clears_tokens_and_triggers_reauth(
   mock_resp = MagicMock()
   mock_resp.status_code = 400
   mock_resp.reason = 'Bad Request'
+  mock_resp.json.return_value = {'error': 'invalid_grant'}
 
   with patch.object(trakt, '_refresh_token', side_effect=requests.HTTPError(response=mock_resp)):
     with patch.object(trakt, '_ensure_authenticated') as mock_auth:
@@ -302,7 +303,7 @@ def test_get_token_refresh_called_within_24h_window(tmp_path: Path, monkeypatch:
 def test_get_token_refresh_failure_clears_tokens_and_triggers_reauth(
   tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-  """HTTPError from _refresh_token clears tokens and starts re-auth."""
+  """An invalid grant clears tokens and starts re-auth."""
   cfg_file = tmp_path / 'config.toml'
   cfg_file.write_text(
     '[trakt]\n'
@@ -331,6 +332,7 @@ def test_get_token_refresh_failure_clears_tokens_and_triggers_reauth(
   mock_resp = MagicMock()
   mock_resp.status_code = 400
   mock_resp.reason = 'Bad Request'
+  mock_resp.json.return_value = {'error': 'invalid_grant'}
 
   with patch.object(trakt, '_refresh_token', side_effect=requests.HTTPError(response=mock_resp)):
     with patch.object(trakt, '_ensure_authenticated') as mock_auth:
@@ -374,6 +376,7 @@ def test_get_token_refresh_failure_raises_unavailable_not_http_error(
   mock_resp = MagicMock()
   mock_resp.status_code = 400
   mock_resp.reason = 'Bad Request'
+  mock_resp.json.return_value = {'error': 'invalid_grant'}
 
   with patch.object(trakt, '_refresh_token', side_effect=requests.HTTPError(response=mock_resp)):
     with patch.object(trakt, '_ensure_authenticated'):
@@ -425,6 +428,7 @@ def test_handle_api_401_refresh_failure_clears_tokens_and_triggers_reauth(
   mock_resp = MagicMock()
   mock_resp.status_code = 400
   mock_resp.reason = 'Bad Request'
+  mock_resp.json.return_value = {'error': 'invalid_grant'}
 
   with patch.object(trakt, '_refresh_token', side_effect=requests.HTTPError(response=mock_resp)):
     with patch.object(trakt, '_ensure_authenticated') as mock_auth:
@@ -514,6 +518,12 @@ def test_store_tokens_writes_to_config(config_without_tokens: Path, monkeypatch:
   assert 'access_token = "a"' in text
   assert 'refresh_token = "r"' in text
   assert 'expires_at = ' in text
+
+
+def test_missing_token_lifetime_defaults_to_one_week(config_without_tokens: Path) -> None:
+  with patch('time.time', return_value=100):
+    trakt._store_tokens({'access_token': 'new', 'refresh_token': 'next'})
+  assert _config_mod._config['trakt']['auth']['expires_at'] == 100 + 7 * 86400
 
 
 def test_write_tokens_errors_on_missing_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -948,6 +958,14 @@ _CALENDAR_RESPONSE_ALL_PAST = [
     'show': {'title': 'Old Show'},
   }
 ]
+
+
+def test_calendar_requests_scheduler_date(config_with_tokens: Path, sydney_midnight: None) -> None:
+  response = MagicMock(status_code=200)
+  response.json.return_value = _CALENDAR_RESPONSE
+  with patch('integrations.trakt.fetch_with_retry', return_value=response) as fetch:
+    trakt.get_variables_calendar()
+  assert '/calendars/my/shows/2026-09-21/' in fetch.call_args.args[1]
 
 
 def test_get_variables_calendar_returns_expected_vars(

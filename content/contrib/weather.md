@@ -22,12 +22,13 @@ city = "San Francisco"
 
 | Key | Required | Description |
 |---|---|---|
-| `city` | Yes | City name, optionally with a two-letter country code: `"Paris, FR"` |
+| `city` | Yes | City name, optionally with a US state or two-letter country code: `"Paris, FR"` |
 | `units` | No | `"imperial"` (°F, mph, default) or `"metric"` (°C, km/h) |
 
-A US state (`"Portland, OR"`) only limits the search to the US; it doesn't pick
-the state. `"Portland, ME"` gives you Portland, Oregon. If the board shows the
-wrong place's weather, use a larger city nearby with a unique name.
+A US state takes priority. `"Portland, ME"` picks Maine. When there's no match
+in that state, the same suffix is tried as a country, so `"Berlin, DE"` finds
+Germany and `"Toronto, CA"` finds Canada. Check the log for the city,
+region and country that matched.
 
 ## Display
 

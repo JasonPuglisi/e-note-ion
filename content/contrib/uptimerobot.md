@@ -27,7 +27,7 @@ api_key = "your-uptimerobot-api-key"
 |---|---|---|
 | `api_key` | Yes | From [**Integrations & API** → **API**](https://dashboard.uptimerobot.com/integrations). Use the read-only key. The main key also works but can change your account; a monitor-specific key covers one monitor |
 
-The free plan is enough. Only the first 50 monitors on the account are checked.
+The free plan is enough. The integration checks all monitors, 50 per request.
 
 ## Display
 

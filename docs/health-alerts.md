@@ -65,8 +65,9 @@ requests work too.
 }
 ```
 
-`vestaboard` covers sending to the board, so an outage at Vestaboard doesn't look
-like a problem with every integration. `integrations` has each one used by the
+The `vestaboard` target covers the startup board read and message delivery. A
+network failure at startup leaves scheduled jobs running. If the display worker
+stops, `vestaboard` reports `error` until you restart the scheduler. `integrations` has each one used by the
 content you've loaded, plus any with events from the last 7 days, even if you've
 since turned it off. The top-level `status` is the worst of them all.
 
@@ -91,7 +92,7 @@ Each status comes from the last 20 events:
   and for anything that only gets webhooks, which can't be `overdue`.
 
 At startup, the app checks the keys for BART, Discogs, Parcel, UptimeRobot and
-YNAB, if their content is loaded. A rejected key (`401` or `403`) shows as an
+YNAB, if their content is loaded. It also checks TMDb whenever its key is set. A rejected key (`401` or `403`) shows as an
 error right away, and the app keeps running.
 
 ### History
@@ -130,18 +131,18 @@ It's a `POST` with this JSON:
 }
 ```
 
-`unhealthy` lists only the integrations that have a problem, each with the same
-fields as `/health` (shortened here). The board isn't included: if it's the only
-problem, `unhealthy` is empty.
+`unhealthy` lists affected integrations and the board itself under `vestaboard`,
+with the same fields as `/health` (shortened here). The hourly log also names
+overdue integrations.
 
 **When it sends.** The app checks every 60 seconds, and a new status has to last
 for `alert_confirm_seconds` before it's reported. That way, one failed run that
 recovers doesn't send two alerts. Even at `0`, a change has to show up in two
 checks in a row.
 
-**After a restart,** the first check sets the starting point and sends nothing. A
-problem that's already there isn't reported until the status changes again, so
-check `/health` or the log after restarting.
+**After a restart,** an existing problem starts the same confirmation timer.
+The first confirmed alert uses `healthy` as its previous status. If the problem
+clears before confirmation, neither a failure nor a recovery alert is sent.
 
 **If the alert fails,** it's tried once more after a timeout (5 seconds),
 connection error or server error, then logged. It never holds up the board. The

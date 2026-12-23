@@ -1,0 +1,26 @@
+name: Unraid template
+
+on:
+  pull_request:
+    paths: [Dockerfile, config.example.toml, .github/workflows/unraid.yml]
+  push:
+    branches: [main]
+    paths: [Dockerfile, config.example.toml, .github/workflows/unraid.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: JasonPuglisi/unraid-templates
+          path: unraid-templates
+          persist-credentials: false
+      - name: Compare this revision with the Unraid template
+        run: python3 unraid-templates/scripts/check_templates.py .
