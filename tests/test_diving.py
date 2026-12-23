@@ -1,5 +1,6 @@
 """Unit tests for integrations/diving.py."""
 
+from datetime import datetime, timezone
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -14,8 +15,8 @@ from exceptions import IntegrationDataUnavailableError
 _NDBC_SAMPLE = """\
 #YY  MM DD hh mm WDIR WSPD GST  WVHT   DPD   APD MWD   PRES  ATMP  WTMP  DEWP  VIS PTDY  TIDE
 #yr  mo dy hr mn degT m/s  m/s     m   sec   sec degT   hPa  degC  degC  degC  nmi  hPa    ft
-2024 01 15 10 00  280  4.0  5.1   1.2  14.0   8.5 290 1015.2  12.5  12.8  10.2   MM   MM    MM
 2024 01 15 11 00  270  5.1  6.2   1.5  14.0   8.5 280 1015.5  12.3  13.0  10.1   MM   MM    MM
+2024 01 15 10 00  280  4.0  5.1   1.2  14.0   8.5 290 1015.2  12.5  12.8  10.2   MM   MM    MM
 """
 
 _NDBC_MISSING_FIELDS = """\
@@ -194,10 +195,42 @@ def test_condition_color(
 # ---------------------------------------------------------------------------
 
 
+@pytest.fixture(autouse=True)
+def observation_time(monkeypatch: pytest.MonkeyPatch) -> None:
+  class Clock(datetime):
+    @classmethod
+    def now(cls, tz=None):
+      return cls(2024, 1, 15, 12, tzinfo=timezone.utc).astimezone(tz)
+
+  monkeypatch.setattr(dc, 'datetime', Clock)
+
+
+def test_buoy_keeps_new_wind_and_uses_last_wave() -> None:
+  result, remaining = dc._parse_ndbc(_NDBC_SAMPLE.replace('1.5  14.0', ' MM  14.0'))
+  assert result['wave_height_m'] == 1.2
+  assert result['wind_speed_ms'] == 5.1
+  assert remaining == 3600
+
+
+def test_oldest_buoy_field_limits_cache_lifetime() -> None:
+  import time
+
+  _, remaining = dc._parse_ndbc(_NDBC_SAMPLE.replace('1.5  14.0', ' MM  14.0').replace('10 00  280', '09 01  280'))
+  entry = dc.CacheEntry({}, max_age=remaining)
+  entry.cached_at = time.monotonic() - 61
+  assert not entry.is_valid(dc._CACHE_TTL)
+  assert dc.cached_fallback(entry, dc._MAX_STALE) is None
+
+
+def test_old_observations_are_rejected() -> None:
+  with pytest.raises(IntegrationDataUnavailableError, match='last 3 hours'):
+    dc._parse_ndbc(_NDBC_SAMPLE.replace('2024 01 15', '2024 01 14'))
+
+
 def test_parse_ndbc_extracts_most_recent_row() -> None:
-  """Most recent (last) data row is returned."""
-  result = dc._parse_ndbc(_NDBC_SAMPLE)
-  # Last row: WVHT=1.5, DPD=14.0, WSPD=5.1, WDIR=270, WTMP=13.0
+  """Most recent (first) data row is returned."""
+  result, _ = dc._parse_ndbc(_NDBC_SAMPLE)
+  # First row: WVHT=1.5, DPD=14.0, WSPD=5.1, WDIR=270, WTMP=13.0
   assert result['wave_height_m'] == pytest.approx(1.5)
   assert result['period_s'] == pytest.approx(14.0)
   assert result['wind_speed_ms'] == pytest.approx(5.1)
@@ -206,7 +239,7 @@ def test_parse_ndbc_extracts_most_recent_row() -> None:
 
 
 def test_parse_ndbc_mm_fields_return_none() -> None:
-  result = dc._parse_ndbc(_NDBC_MISSING_FIELDS)
+  result, _ = dc._parse_ndbc(_NDBC_MISSING_FIELDS)
   assert result['wave_height_m'] is None
   assert result['period_s'] is None
   assert result['wind_speed_ms'] is None
@@ -236,7 +269,7 @@ def test_fetch_ndbc_success(monkeypatch: pytest.MonkeyPatch) -> None:
   mock_resp.raise_for_status = MagicMock()
 
   with patch('integrations.diving.fetch_with_retry', return_value=mock_resp):
-    result = dc._fetch_ndbc('46042')
+    result, _ = dc._fetch_ndbc('46042')
 
   assert result['wave_height_m'] == pytest.approx(1.5)
 
@@ -387,7 +420,8 @@ def test_expired_cache_fetches_fresh(monkeypatch: pytest.MonkeyPatch) -> None:
   dc._cache = None
 
 
-def test_stale_cache_served_on_fetch_failure(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize('expired', [False, True])
+def test_stale_cache_served_on_fetch_failure(monkeypatch: pytest.MonkeyPatch, expired: bool) -> None:
   import time
 
   import requests as _requests
@@ -398,12 +432,18 @@ def test_stale_cache_served_on_fetch_failure(monkeypatch: pytest.MonkeyPatch) ->
 
   stale_value: dict = {'header': [['[Y] WATER 55F']], 'swell': [['SWELL 5FT 14S']], 'wind': [['WIND 10KT W']]}
   dc._cache = dc.CacheEntry(stale_value)  # type: ignore[attr-defined]
-  dc._cache.cached_at = time.monotonic() - dc._CACHE_TTL - 1
+  dc._cache.cached_at = time.monotonic() - (dc._MAX_STALE if expired else dc._CACHE_TTL) - 1
 
   with patch(
     'integrations.diving.fetch_with_retry',
     side_effect=_requests.RequestException('timeout'),
   ):
+    if expired:
+      with pytest.raises(IntegrationDataUnavailableError) as exc:
+        dc.get_variables()
+      assert not exc.value.expected
+      dc._cache = None
+      return
     result = dc.get_variables()
 
   assert result == stale_value

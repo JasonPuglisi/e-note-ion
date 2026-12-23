@@ -19,7 +19,7 @@ from datetime import date
 import requests
 
 from exceptions import IntegrationDataUnavailableError
-from integrations.http import CacheEntry, fetch_with_retry, raise_for_credentials, user_agent
+from integrations.http import CacheEntry, cached_fallback, fetch_with_retry, raise_for_credentials, user_agent
 
 logger = logging.getLogger(__name__)
 
@@ -28,6 +28,7 @@ _BASE_URL = 'https://api.ynab.com/v1'
 # Cache TTL: 30 minutes. Account balances change infrequently.
 _CACHE_TTL = 30 * 60
 
+_MAX_STALE = 24 * 3600
 _cache: CacheEntry | None = None
 _resolved_budget_id: str | None = None
 
@@ -194,9 +195,9 @@ def get_variables() -> dict[str, list[list[str]]]:
     )
     accounts_resp.raise_for_status()
   except requests.RequestException as e:
-    if _cache is not None:
+    if (fallback := cached_fallback(_cache, _MAX_STALE)) is not None:
       logger.warning('YNAB: accounts request failed — serving stale cache — %s', e)
-      return _cache.value
+      return fallback
     raise IntegrationDataUnavailableError(f'YNAB: accounts request failed — {e}') from None
 
   accounts_data = accounts_resp.json().get('data', {}).get('accounts', [])
@@ -216,9 +217,9 @@ def get_variables() -> dict[str, list[list[str]]]:
     )
     txn_resp.raise_for_status()
   except requests.RequestException as e:
-    if _cache is not None:
+    if (fallback := cached_fallback(_cache, _MAX_STALE)) is not None:
       logger.warning('YNAB: transactions request failed — serving stale cache — %s', e)
-      return _cache.value
+      return fallback
     raise IntegrationDataUnavailableError(f'YNAB: transactions request failed — {e}') from None
 
   transactions = txn_resp.json().get('data', {}).get('transactions', [])

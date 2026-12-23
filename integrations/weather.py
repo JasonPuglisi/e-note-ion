@@ -10,9 +10,7 @@
 # Required config.toml keys ([weather]):
 #   city   — City name, optionally with a state or country suffix to
 #             disambiguate (e.g. "Santa Clara, CA" or "Paris, FR").
-#             US state abbreviations (CA, NY, TX, …) narrow results to the
-#             United States; ISO 3166-1 alpha-2 country codes narrow results
-#             to that country. The suffix is stripped before querying the API.
+#             Try US states first, then two-letter country codes.
 #
 # Optional config.toml keys:
 #   units  — "imperial" (°F, mph, default) or "metric" (°C, km/h)
@@ -134,23 +132,11 @@ _FORECAST_CACHE_TTL = 4 * 3600  # 4 hours
 
 
 def _parse_city_config(city_config: str) -> tuple[str, str | None]:
-  """Parse a city config string into (query_name, country_code).
-
-  Handles "City, ST" (US state) and "City, CC" (ISO country code) notation.
-  The suffix is stripped from the query sent to the geocoding API; the country
-  code (if any) is passed separately to narrow results.
-
-  Examples:
-    "Santa Clara, CA" -> ("Santa Clara", "US")
-    "Paris, FR"       -> ("Paris", "FR")
-    "London"          -> ("London", None)
-  """
+  """Split a city and its two-letter suffix, preserving ambiguous state codes."""
   if ',' not in city_config:
     return city_config.strip(), None
   city, suffix = city_config.split(',', 1)
   suffix = suffix.strip().upper()
-  if suffix in _US_STATE_CODES:
-    return city.strip(), 'US'
   if len(suffix) == 2:
     # Treat as an ISO 3166-1 alpha-2 country code.
     return city.strip(), suffix
@@ -158,8 +144,8 @@ def _parse_city_config(city_config: str) -> tuple[str, str | None]:
   return city_config.strip(), None
 
 
-def _geocode(city_query: str, country_code: str | None) -> tuple[float, float, str]:
-  """Resolve a city name to (latitude, longitude, canonical_name).
+def _locations(city_query: str, country_code: str | None) -> list[dict]:
+  """Fetch candidates, optionally restricted by country.
 
   Uses the Open-Meteo geocoding API. Raises IntegrationDataUnavailableError
   if the city cannot be resolved or the request fails.
@@ -183,13 +169,23 @@ def _geocode(city_query: str, country_code: str | None) -> tuple[float, float, s
     logger.warning('Weather: geocoding error %d %s', r.status_code, r.reason)
     raise IntegrationDataUnavailableError(f'Weather geocoding error: {r.status_code} {r.reason}') from None
 
-  results = r.json().get('results', [])
+  return r.json().get('results', [])
+
+
+def _geocode(city_query: str, suffix: str | None) -> tuple[float, float, str]:
+  # Open-Meteo accepts a state after the comma. An explicit countryCode
+  # disambiguates the second try when a state code is also a country.
+  results = []
+  if suffix in _US_STATE_CODES:
+    results = _locations(f'{city_query}, {suffix}', 'US')
+  if not results:
+    results = _locations(city_query, suffix)
   if not results:
     raise IntegrationDataUnavailableError('Weather: city not found — check the [weather] city setting in config.toml')
 
   loc = results[0]
   lat, lon, name = float(loc['latitude']), float(loc['longitude']), str(loc['name'])
-  logger.debug('Weather: geocoded %r → %s (%.4f, %.4f)', city_query, name, lat, lon)
+  logger.info('Weather: resolved %s, %s, %s', name, loc.get('admin1', ''), loc.get('country_code', ''))
   return lat, lon, name
 
 
@@ -235,8 +231,8 @@ def get_variables() -> dict[str, list[list[str]]]:
   units = _config_mod.get_optional('weather', 'units') or 'imperial'
 
   if _geocode_cache is None:
-    city_query, country_code = _parse_city_config(city_config)
-    lat, lon, canonical_city = _geocode(city_query, country_code)
+    city_query, suffix = _parse_city_config(city_config)
+    lat, lon, canonical_city = _geocode(city_query, suffix)
     _geocode_cache = (lat, lon, canonical_city)
   else:
     lat, lon, canonical_city = _geocode_cache

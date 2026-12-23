@@ -204,7 +204,8 @@ def test_cache_hit_avoids_fetch(monkeypatch: pytest.MonkeyPatch) -> None:
   qbt._cache = None
 
 
-def test_stale_cache_served_on_login_error(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize('expired', [False, True])
+def test_stale_cache_served_on_login_error(monkeypatch: pytest.MonkeyPatch, expired: bool) -> None:
   import config as _config_mod
 
   monkeypatch.setattr(_config_mod, '_config', _patched_config())
@@ -215,12 +216,18 @@ def test_stale_cache_served_on_login_error(monkeypatch: pytest.MonkeyPatch) -> N
     'size': [['1 TB']],
   }
   qbt._cache = CacheEntry(stale_value)
-  qbt._cache.cached_at = time.monotonic() - qbt._CACHE_TTL - 1
+  qbt._cache.cached_at = time.monotonic() - (qbt._MAX_STALE if expired else qbt._CACHE_TTL) - 1
 
   session_mock = MagicMock()
   session_mock.post.side_effect = _requests.ConnectionError('refused')
 
   with patch('integrations.qbittorrent.requests.Session', return_value=session_mock):
+    if expired:
+      with pytest.raises(IntegrationDataUnavailableError) as exc:
+        qbt.get_variables()
+      assert not exc.value.expected
+      qbt._cache = None
+      return
     result = qbt.get_variables()
 
   assert result == stale_value

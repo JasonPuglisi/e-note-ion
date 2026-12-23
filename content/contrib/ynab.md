@@ -37,7 +37,7 @@ The token can read and change your YNAB data, so keep `config.toml` private.
   percentage. It's `+$0` if net worth was zero then, and has the wrong sign if it
   was below zero.
 
-If YNAB can't be reached, the last result is shown again, however old it is.
+If YNAB can't be reached, the last result is used for up to 24 hours.
 
 ## Schedule
 

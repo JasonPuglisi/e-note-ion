@@ -47,6 +47,8 @@ def _normal_data(
     'info': {'os': {'uptime': _boot_timestamp(uptime_secs)}},
     'array': {
       'state': state,
+      'disks': [{'status': 'DISK_OK'}, {'status': 'DISK_NP'}],
+      'parities': [{'status': 'DISK_OK'}],
       'capacity': {'kilobytes': {'used': used_kb, 'total': total_kb}},
     },
   }
@@ -143,16 +145,19 @@ def test_get_variables_array_stopped(monkeypatch: pytest.MonkeyPatch) -> None:
   unraid._cache = None
 
 
-def test_get_variables_array_degraded(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize('group', ['disks', 'parities'])
+@pytest.mark.parametrize('status', ['DISK_DSBL', 'DISK_NP_DSBL', 'DISK_DSBL_NEW', 'DISK_NP_MISSING', 'DISK_WRONG'])
+def test_get_variables_array_degraded(monkeypatch: pytest.MonkeyPatch, group: str, status: str) -> None:
   import config as _config_mod
 
   monkeypatch.setattr(_config_mod, '_config', _patched_config())
   unraid._cache = None
 
-  data = _normal_data(state='DEGRADED')
-  with patch('integrations.unraid.fetch_with_retry', return_value=_graphql_response(data)):
+  data = _normal_data()
+  data['array'][group].append({'status': status})
+  with patch('integrations.unraid.fetch_with_retry', return_value=_graphql_response(data)) as fetch:
     result = unraid.get_variables()
-
+  assert f'{group} {{ status }}' in fetch.call_args.kwargs['json']['query']
   assert result['capacity'] == [['[R] DEGRADED']]
   unraid._cache = None
 
@@ -212,7 +217,8 @@ def test_cache_hit_avoids_fetch(monkeypatch: pytest.MonkeyPatch) -> None:
   unraid._cache = None
 
 
-def test_stale_cache_served_on_error(monkeypatch: pytest.MonkeyPatch) -> None:
+@pytest.mark.parametrize('expired', [False, True])
+def test_stale_cache_served_on_error(monkeypatch: pytest.MonkeyPatch, expired: bool) -> None:
   import config as _config_mod
 
   monkeypatch.setattr(_config_mod, '_config', _patched_config())
@@ -223,12 +229,18 @@ def test_stale_cache_served_on_error(monkeypatch: pytest.MonkeyPatch) -> None:
     'uptime': [['UP 1M']],
   }
   unraid._cache = CacheEntry(stale_value)
-  unraid._cache.cached_at = time.monotonic() - unraid._CACHE_TTL - 1
+  unraid._cache.cached_at = time.monotonic() - (unraid._MAX_STALE if expired else unraid._CACHE_TTL) - 1
 
   with patch(
     'integrations.unraid.fetch_with_retry',
     side_effect=_requests.ConnectionError('refused'),
   ):
+    if expired:
+      with pytest.raises(IntegrationDataUnavailableError) as exc:
+        unraid.get_variables()
+      assert not exc.value.expected
+      unraid._cache = None
+      return
     result = unraid.get_variables()
 
   assert result == stale_value

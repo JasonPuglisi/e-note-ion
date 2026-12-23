@@ -37,12 +37,12 @@ api_key = "your-unraid-api-key"
 ## Display
 
 - **Row 2** is used and total array space, in TB or GB (1 TB = 1000 GB, like the
-  Unraid dashboard). It's `[R] STOPPED` when the array is stopped.
+  Unraid dashboard). It's `[R] STOPPED` when the array is stopped and
+  `[R] DEGRADED` when a data or parity disk is disabled, missing or in the wrong slot.
 - **Row 3** is uptime in months, days and hours. A month counts as 30 days, and
   zeros are left out.
 
-If the server can't be reached, the last result is shown again, however old it
-is.
+If the server can't be reached, the last result is used for up to 1 hour.
 
 ## Schedule
 

@@ -22,13 +22,14 @@ import requests
 import urllib3
 
 from exceptions import IntegrationDataUnavailableError
-from integrations.http import CacheEntry, fetch_with_retry
+from integrations.http import CacheEntry, cached_fallback, fetch_with_retry
 
 logger = logging.getLogger(__name__)
 
 # Cache TTL: 30 minutes. Array capacity and uptime change slowly.
 _CACHE_TTL = 30 * 60
 
+_MAX_STALE = 1 * 3600
 _cache: CacheEntry | None = None
 
 _QUERY = """\
@@ -36,6 +37,8 @@ _QUERY = """\
   info { os { uptime } }
   array {
     state
+    disks { status }
+    parities { status }
     capacity { kilobytes { used, total } }
   }
 }"""
@@ -112,9 +115,9 @@ def get_variables() -> dict[str, list[list[str]]]:
       )
     r.raise_for_status()
   except requests.RequestException as e:
-    if _cache is not None:
+    if (fallback := cached_fallback(_cache, _MAX_STALE)) is not None:
       logger.warning('Unraid: API request failed — serving stale cache — %s', e)
-      return _cache.value
+      return fallback
     raise IntegrationDataUnavailableError(f'Unraid: API request failed — {e}') from None
 
   data = r.json().get('data')
@@ -137,13 +140,18 @@ def get_variables() -> dict[str, list[list[str]]]:
     uptime_line = ''
 
   # Array
-  array_state = data.get('array', {}).get('state', '').upper()
-  kb = data.get('array', {}).get('capacity', {}).get('kilobytes', {})
+  array = data.get('array') or {}
+  array_state = array.get('state', '').upper()
+  kb = array.get('capacity', {}).get('kilobytes', {})
   used = kb.get('used')
   total = kb.get('total')
 
-  if array_state in ('STOPPED', 'DEGRADED'):
-    capacity_line = f'[R] {array_state}'
+  # DISK_NP by itself is an unassigned slot. A missing assigned disk is DISK_NP_MISSING.
+  failed = {'DISK_DSBL', 'DISK_NP_DSBL', 'DISK_DSBL_NEW', 'DISK_NP_MISSING', 'DISK_WRONG'}
+  if array_state == 'STOPPED':
+    capacity_line = '[R] STOPPED'
+  elif any(disk.get('status') in failed for group in ('disks', 'parities') for disk in array.get(group, [])):
+    capacity_line = '[R] DEGRADED'
   elif used is not None and total is not None:
     used_num, used_unit = _fmt_size(int(used) * 1000)
     total_num, total_unit = _fmt_size(int(total) * 1000)

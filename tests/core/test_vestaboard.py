@@ -315,6 +315,42 @@ def test_wrap_ellipsis_no_ellipsis_when_fits() -> None:
 # --- _strip_unsupported ---
 
 
+@pytest.mark.parametrize(
+  'source, expected',
+  [
+    ('Ø', 'O'),
+    ('Æ', 'AE'),
+    ('Œ', 'OE'),
+    ('Ł', 'L'),
+    ('Đ', 'D'),
+    ('Ð', 'D'),
+    ('Þ', 'TH'),
+    ('ı', 'I'),
+    ('øæœłđðþ', 'OAEOELDDTH'),
+    ('2×3', '2X3'),
+    ('A‐B‑C−D', 'A-B-C-D'),
+  ],
+)
+def test_display_replacements(source: str, expected: str) -> None:
+  assert vb._strip_unsupported(source).upper() == expected
+
+
+@pytest.mark.parametrize(
+  'board, text',
+  [
+    (vb.VestaboardModel.NOTE, '72❤❤️'),
+    (vb.VestaboardModel.FLAGSHIP, '72°'),
+  ],
+)
+def test_code_62_only_keeps_the_board_glyph(
+  monkeypatch: pytest.MonkeyPatch, board: vb.VestaboardModel, text: str
+) -> None:
+  monkeypatch.setattr(vb, 'model', board)
+  line = vb._wrap_lines(['72°❤❤️'])[0]
+  assert line == text
+  assert vb._encode_line(line).count(62) == len(text.replace('️', '')) - 2
+
+
 def test_strip_unsupported_removes_hiragana() -> None:
   # Japanese hiragana has no Vestaboard mapping and must be dropped.
   result = vb._strip_unsupported('あつまれ ANIMAL CROSSING')  # noqa: SLF001
