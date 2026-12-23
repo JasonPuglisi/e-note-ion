@@ -17,12 +17,46 @@
 
 import functools
 import logging
+from collections.abc import Callable
 
 from integrations.http import fetch_with_retry, raise_for_credentials, user_agent
 
 logger = logging.getLogger(__name__)
 
 _TMDB_API_BASE = 'https://api.themoviedb.org/3'
+
+
+class _LookupMiss(Exception):
+  """A failed lookup must pass through lru_cache as an exception to stay uncached."""
+
+
+class _CachedLookup[**P, T]:
+  """Cache resolved metadata only. A temporary outage must not hide a title until restart."""
+
+  def __init__(self, lookup: Callable[P, T | None], maxsize: int):
+    @functools.lru_cache(maxsize=maxsize)
+    def cached(*args: P.args, **kwargs: P.kwargs) -> T:
+      result = lookup(*args, **kwargs)
+      if result is None:
+        raise _LookupMiss
+      return result
+
+    self._cached = cached
+    self.cache_clear = cached.cache_clear
+    functools.update_wrapper(self, lookup)
+
+  def __call__(self, *args: P.args, **kwargs: P.kwargs) -> T | None:
+    try:
+      return self._cached(*args, **kwargs)
+    except _LookupMiss:
+      return None
+
+
+def _cache_hits(maxsize: int):
+  def decorate[**P, T](lookup: Callable[P, T | None]) -> _CachedLookup[P, T]:
+    return _CachedLookup(lookup, maxsize)
+
+  return decorate
 
 
 def is_configured() -> bool:
@@ -43,7 +77,7 @@ def _request_headers() -> dict[str, str]:
   }
 
 
-@functools.lru_cache(maxsize=256)
+@_cache_hits(maxsize=256)
 def get_show_title(tmdb_show_id: int) -> str | None:
   """Return the canonical show name from TMDb, or None on failure.
 
@@ -66,7 +100,7 @@ def get_show_title(tmdb_show_id: int) -> str | None:
   return None
 
 
-@functools.lru_cache(maxsize=256)
+@_cache_hits(maxsize=256)
 def get_movie_title(tmdb_movie_id: int) -> str | None:
   """Return the canonical movie title from TMDb, or None on failure.
 
@@ -89,7 +123,7 @@ def get_movie_title(tmdb_movie_id: int) -> str | None:
   return None
 
 
-@functools.lru_cache(maxsize=512)
+@_cache_hits(maxsize=512)
 def find_episode_by_tvdb_id(tvdb_episode_id: int) -> tuple[int, int, str, int, int] | None:
   """Return (season, episode, title, show_id, tmdb_episode_id) from TMDb for a TVDb episode ID.
 
@@ -136,7 +170,7 @@ def find_episode_by_tvdb_id(tvdb_episode_id: int) -> tuple[int, int, str, int, i
   return None
 
 
-@functools.lru_cache(maxsize=512)
+@_cache_hits(maxsize=512)
 def find_episode_by_imdb_id(imdb_id: str) -> tuple[int, int, str, int, int] | None:
   """Return (season, episode, title, show_id, tmdb_episode_id) for an IMDb episode ID.
 
@@ -179,7 +213,7 @@ def find_episode_by_imdb_id(imdb_id: str) -> tuple[int, int, str, int, int] | No
   return None
 
 
-@functools.lru_cache(maxsize=128)
+@_cache_hits(maxsize=128)
 def _get_type6_group_id(show_id: int) -> str | None:
   """Return the TMDb episode group ID for the type-6 (TV seasons) group, or None."""
   try:
@@ -198,7 +232,7 @@ def _get_type6_group_id(show_id: int) -> str | None:
   return None
 
 
-@functools.lru_cache(maxsize=128)
+@_cache_hits(maxsize=128)
 def _get_episode_group(group_id: str) -> list[dict] | None:
   """Return the groups list for a TMDb episode group ID, or None on failure."""
   try:
@@ -209,13 +243,13 @@ def _get_episode_group(group_id: str) -> list[dict] | None:
       timeout=10,
     )
     r.raise_for_status()
-    return r.json().get('groups', [])
+    return r.json().get('groups') or None
   except Exception as e:  # noqa: BLE001
     logger.debug('TMDb: _get_episode_group(%r) failed — %s', group_id, e)
   return None
 
 
-@functools.lru_cache(maxsize=256)
+@_cache_hits(maxsize=256)
 def search_show_by_title(title: str) -> int | None:
   """Return the TMDb show ID for the best-matching show by title, or None.
 
@@ -244,7 +278,7 @@ def search_show_by_title(title: str) -> int | None:
   return None
 
 
-@functools.lru_cache(maxsize=512)
+@_cache_hits(maxsize=512)
 def get_episode_by_number(show_id: int, season: int, episode: int) -> tuple[str, int] | None:
   """Return (episode_title, tmdb_episode_id) for a show/season/episode triple.
 

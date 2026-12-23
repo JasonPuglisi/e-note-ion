@@ -600,3 +600,18 @@ def test_get_variables_uses_cached_colors_on_second_call(bart_env: None) -> None
     bart.get_variables()
   # Only one requests.get call (the ETD); no routes/routeinfo calls.
   assert mock_get.call_count == 1
+
+
+def test_cancelled_trains_do_not_set_color_or_departure_time(bart_config: None) -> None:
+  etd = _mock_etd()
+  estimates = etd.json.return_value['root']['station'][0]['etd'][0]['estimate']
+  estimates.insert(0, {'color': 'RED', 'cancelflag': '1'})
+  with patch.object(bart, 'fetch_with_retry', side_effect=[_mock_routes_empty(), etd]):
+    assert bart.get_variables()['line1'] == [['[G] 05']]
+
+
+def test_all_departures_cancelled_means_no_service(bart_config: None) -> None:
+  etd = _mock_etd()
+  etd.json.return_value['root']['station'][0]['etd'][0]['estimate'][0]['cancelflag'] = 1
+  with patch.object(bart, 'fetch_with_retry', side_effect=[_mock_routes_empty(), etd]):
+    assert bart.get_variables()['line1'] == [['NO SERVICE']]

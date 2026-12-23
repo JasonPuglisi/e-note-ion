@@ -650,16 +650,18 @@ def test_get_variables_last_dive_no_key(monkeypatch: pytest.MonkeyPatch) -> None
   import config as _config_mod
 
   monkeypatch.setattr(_config_mod, '_config', _last_dive_config(None))
-  with pytest.raises(IntegrationDataUnavailableError, match='last_dived_on not set'):
+  with pytest.raises(IntegrationDataUnavailableError, match='last_dived_on not set') as exc:
     dc.get_variables_last_dive()
+  assert exc.value.expected is True
 
 
 def test_get_variables_last_dive_bad_format(monkeypatch: pytest.MonkeyPatch) -> None:
   import config as _config_mod
 
   monkeypatch.setattr(_config_mod, '_config', _last_dive_config('not-a-date'))
-  with pytest.raises(IntegrationDataUnavailableError, match='not a valid YYYY-MM-DD date'):
+  with pytest.raises(IntegrationDataUnavailableError, match='not a valid YYYY-MM-DD date') as exc:
     dc.get_variables_last_dive()
+  assert exc.value.expected is False
 
 
 def test_last_dive_in_scheduler_timezone(sydney_midnight: None, monkeypatch: pytest.MonkeyPatch) -> None:

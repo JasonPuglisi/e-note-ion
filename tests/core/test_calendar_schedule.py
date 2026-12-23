@@ -91,7 +91,7 @@ def test_extract_keywords_with_other_lines() -> None:
 
 
 def test_extract_keywords_case_insensitive() -> None:
-  assert cs._extract_keywords('VESTABOARD:BART') == [(True, 'BART')]
+  assert cs._extract_keywords('VESTABOARD:BART') == [(True, 'bart')]
 
 
 def test_extract_keywords_whitespace_tolerated() -> None:
@@ -361,3 +361,45 @@ def test_refresh_resolves_all_day_caldav_event_with_unset_timezone(
 
   with cs._cache_lock:
     assert dict(cs._cache) == {'bart.departures': True}
+
+
+def test_mixed_case_gate_and_deny_precedence(monkeypatch: pytest.MonkeyPatch) -> None:
+  _enable(monkeypatch, gated=['Bart'])
+  ev = _make_event(description='vestaboard:Bart', start=_NOW)
+  deny = _make_event(description='vestaboard:!BART', start=_NOW)
+  with patch.object(cs, '_fetch_active_events', side_effect=[[], [ev], [deny, ev]]):
+    assert not cs.is_open('bart.departures', 'bart')
+    cs.reset_cache()
+    assert cs.is_open('bart.departures', 'bart')
+    cs.reset_cache()
+    assert not cs.is_open('Bart.Departures', 'Bart')
+
+
+def test_caldav_cache_rechecks_boundaries_and_expires_at_midnight(monkeypatch: pytest.MonkeyPatch) -> None:
+  import config as _config_mod
+  import integrations.calendar as _cal
+
+  monkeypatch.setattr(_config_mod, '_config', {'calendar': {'caldav_url': 'https://example.com/'}})
+  ev = _make_event(description='vestaboard:bart', start=_NOW, end=_NOW + timedelta(minutes=2))
+  with patch.object(_cal, '_collect_candidates_caldav', return_value=[(ev, None, 0)]) as fetch:
+    with patch.object(cs.time, 'monotonic', return_value=100):
+      assert cs._fetch_active_events(_NOW - timedelta(minutes=1), _UTC) == []
+      assert cs._fetch_active_events(_NOW, _UTC) == [ev]
+      assert cs._fetch_active_events(_NOW + timedelta(minutes=2), _UTC) == []
+      assert fetch.call_count == 1
+    with patch.object(cs.time, 'monotonic', return_value=100 + cs._CALDAV_TTL):
+      cs._fetch_active_events(_NOW, _UTC)
+      cs._fetch_active_events(_NOW + timedelta(days=1), _UTC)
+      assert fetch.call_count == 3
+
+
+def test_failed_caldav_fetch_does_not_cache_an_empty_day(monkeypatch: pytest.MonkeyPatch) -> None:
+  import config as _config_mod
+  import integrations.calendar as _cal
+
+  monkeypatch.setattr(_config_mod, '_config', {'calendar': {'caldav_url': 'https://example.com/'}})
+  ev = _make_event(description='vestaboard:bart', start=_NOW, end=_NOW + timedelta(hours=1))
+  with patch.object(_cal, '_collect_candidates_caldav', side_effect=[TimeoutError(), [(ev, None, 0)]]) as fetch:
+    assert cs._fetch_active_events(_NOW, _UTC) == []
+    assert cs._fetch_active_events(_NOW + timedelta(minutes=1), _UTC) == [ev]
+    assert fetch.call_count == 2

@@ -435,7 +435,8 @@ def _collect_candidates_caldav(
 
   for i, (cal, color_tag) in enumerate(calendars):
     try:
-      events = cal.get_events()
+      # Query the display day, keeping recurrence expansion below so each event is expanded once.
+      events = cal.search(event=True, start=window_start, end=window_end, expand=False)
     except Exception as e:  # noqa: BLE001
       logger.warning('calendar: failed to fetch events from CalDAV calendar %d — %s', i + 1, e)
       continue
@@ -515,7 +516,7 @@ def _get_addressbook_url(carddav_url: str, username: str, password: str) -> str:
 
   try:
     # Step 1: current-user-principal
-    r = requests.request(
+    r = fetch_with_retry(
       'PROPFIND',
       carddav_url,
       headers={'Depth': '0', 'Content-Type': 'application/xml'},
@@ -533,7 +534,7 @@ def _get_addressbook_url(carddav_url: str, username: str, password: str) -> str:
     principal_url = urljoin(carddav_url, principal_href)
 
     # Step 2: addressbook-home-set
-    r = requests.request(
+    r = fetch_with_retry(
       'PROPFIND',
       principal_url,
       headers={'Depth': '0', 'Content-Type': 'application/xml'},
@@ -553,7 +554,7 @@ def _get_addressbook_url(carddav_url: str, username: str, password: str) -> str:
     home_url = urljoin(carddav_url, home_href)
 
     # Step 3: first addressbook collection
-    r = requests.request(
+    r = fetch_with_retry(
       'PROPFIND',
       home_url,
       headers={'Depth': '1', 'Content-Type': 'application/xml'},
@@ -607,7 +608,7 @@ def _fetch_birthday_contacts(
       return contacts
 
   try:
-    r = requests.request(
+    r = fetch_with_retry(
       'REPORT',
       addressbook_url,
       headers={'Depth': '1', 'Content-Type': 'application/xml'},
@@ -616,7 +617,7 @@ def _fetch_birthday_contacts(
         '<card:addressbook-query'
         ' xmlns:d="DAV:" xmlns:card="urn:ietf:params:xml:ns:carddav">'
         '<d:prop><card:address-data>'
-        '<card:prop name="FN"/><card:prop name="BDAY"/>'
+        '<card:prop name="FN"/><card:prop name="NICKNAME"/><card:prop name="BDAY"/>'
         '</card:address-data></d:prop>'
         '</card:addressbook-query>'
       ),
@@ -695,7 +696,7 @@ def _resolve_self_contact(
     }
 
     # Step 1: PROPFIND home for me-card href.
-    r = requests.request(
+    r = fetch_with_retry(
       'PROPFIND',
       _carddav_home_url,
       headers={'Depth': '0', 'Content-Type': 'application/xml'},
@@ -717,7 +718,7 @@ def _resolve_self_contact(
     vcard_url = urljoin(_carddav_home_url, me_card_href)
 
     # Step 2: GET the self vCard.
-    r = requests.get(vcard_url, auth=auth, timeout=15)
+    r = fetch_with_retry('GET', vcard_url, auth=auth, timeout=15)
     r.raise_for_status()
 
     fn: str | None = None
