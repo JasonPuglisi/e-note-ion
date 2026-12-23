@@ -598,7 +598,7 @@ def test_freshly_registered_target_is_not_instantly_overdue() -> None:
   assert _mod._is_overdue(_mod._targets['bart'], time.time()) is False
 
 
-def test_target_becomes_overdue_after_two_intervals() -> None:
+def test_target_becomes_overdue_after_two_intervals(caplog: pytest.LogCaptureFixture) -> None:
   _mod.init()
   _mod.register('bart')
   _mod.set_expected_interval('bart', 3600)
@@ -611,6 +611,9 @@ def test_target_becomes_overdue_after_two_intervals() -> None:
 
   state.registered_at = _mod._started_at = now - 3600 * 2.1
   assert _mod._is_overdue(state, now) is True
+  with caplog.at_level(logging.INFO, logger='health'):
+    _mod._log_summary()
+  assert 'overdue: bart' in caplog.text
 
 
 def test_a_stalled_cron_outranks_its_successful_history() -> None:
@@ -695,16 +698,31 @@ def _set_alert_config(monkeypatch: pytest.MonkeyPatch, **health: object) -> None
   monkeypatch.setattr(_config_mod, '_config', {'health': health})
 
 
-def test_first_evaluation_only_establishes_a_baseline(monkeypatch: pytest.MonkeyPatch) -> None:
-  """Otherwise every restart would announce a transition into its start state."""
+def test_startup_fault_is_reported_once_after_confirmation(monkeypatch: pytest.MonkeyPatch) -> None:
   _set_alert_config(monkeypatch, alert_url='https://example.com/h', alert_confirm_seconds='0')
   _mod.init()
   _mod.register('bart')
   _mod.record_error('bart', 'boom')
 
   with patch('healthalert.notify_status_change') as notify:
-    assert _mod.check_status_transition() is None
-  assert not notify.called
+    now = time.time()
+    assert _mod.check_status_transition(now) is None
+    assert not notify.called
+    assert _mod.check_status_transition(now + 60) == ('healthy', 'error')
+    assert _mod.check_status_transition(now + 120) is None
+    notify.assert_called_once()
+
+
+def test_startup_fault_that_clears_before_confirmation_stays_quiet(monkeypatch: pytest.MonkeyPatch) -> None:
+  _set_alert_config(monkeypatch, alert_url='https://example.com/h', alert_confirm_seconds='60')
+  _mod.init()
+  with (
+    patch('healthalert.notify_status_change') as notify,
+    patch('health.overall_status', side_effect=[_mod.Status.ERROR, _mod.Status.HEALTHY, _mod.Status.HEALTHY]),
+  ):
+    for now in (0, 30, 120):
+      assert _mod.check_status_transition(now) is None
+    notify.assert_not_called()
 
 
 def test_sustained_change_is_reported(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -759,7 +777,8 @@ def test_recovery_is_reported_too(monkeypatch: pytest.MonkeyPatch) -> None:
   _mod.record_error('bart', 'boom')
 
   now = time.time()
-  _mod.check_status_transition(now)  # baseline: error
+  _mod.check_status_transition(now - 1)
+  _mod.check_status_transition(now)  # confirmed startup error
 
   for _ in range(10):
     _mod.record_success('bart')

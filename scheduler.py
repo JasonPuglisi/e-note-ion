@@ -17,6 +17,7 @@
 import argparse
 import email.message
 import email.parser
+import getpass
 import heapq
 import importlib
 import importlib.metadata
@@ -1241,10 +1242,22 @@ def _autogen_webhook_credential(integration: str, cred_name: str) -> None:
   section = (
     f'webhook.credentials.message.{cred_name}' if integration == 'message' else f'webhook.credentials.{cred_name}'
   )
-  _config_mod.write_config_section(
-    section,
-    {'secret_hash': secret_hash, 'webhooks': [integration]},
-  )
+  try:
+    _config_mod.write_config_section(
+      section,
+      {'secret_hash': secret_hash, 'webhooks': [integration]},
+    )
+  except OSError as exc:
+    # Never start a listener with credentials that disappear on restart.
+    path = _config_mod._CONFIG_PATH
+    try:
+      user = getpass.getuser()
+    except OSError, KeyError:
+      user = 'the scheduler user'
+    raise SystemExit(
+      f'Cannot save webhook credentials to {path} as {user} ({exc.strerror or type(exc).__name__}). '
+      'Give this user write access to the file and check that its mount is writable.'
+    ) from None
   logger.info(
     'Webhook credential auto-generated for %r and saved to config.toml '
     'as [%s]. '
@@ -1408,9 +1421,8 @@ def _validate_template(name: str, template: dict[str, Any]) -> None:
   """Validate a single template dict, raising ValueError with a clear message.
 
   Checks: schedule fields (cron str, hold/timeout non-negative int),
-  priority range, truncation value, and that at least one of templates or
-  integration is present. When "webhook": true is set, cron is optional —
-  hold and timeout in the schedule dict still serve as webhook defaults.
+  priority range, truncation value, and a non-empty layout for scheduled jobs.
+  Webhook-only handlers can omit cron and supply their own layouts.
   """
   is_webhook = bool(template.get('webhook', False))
   schedule = template.get('schedule')
@@ -1441,10 +1453,12 @@ def _validate_template(name: str, template: dict[str, Any]) -> None:
         f'{name}: schedule.refresh_interval must be an integer >= {_REFRESH_MIN_INTERVAL}, got {refresh_interval!r}'
       )
 
-  has_templates = 'templates' in template
-  has_integration = 'integration' in template
-  if not has_templates and not has_integration:
-    raise ValueError(f'{name}: must have "templates" and/or "integration"')
+  # Webhook-only handlers such as message build their own layout. Cron jobs
+  # always pass their templates to the renderer, even with an integration.
+  webhook_only = is_webhook and not (isinstance(cron, str) and cron.strip())
+  layouts = template.get('templates')
+  if not (webhook_only and 'integration' in template) and (not isinstance(layouts, list) or not layouts):
+    raise ValueError(f'{name}: "templates" must be a non-empty list')
 
   integration_fn = template.get('integration_fn')
   if integration_fn is not None and not isinstance(integration_fn, str):
@@ -1673,6 +1687,10 @@ def _register_webhook_private_flags() -> None:
         if not template.get('webhook', False) or not isinstance(integration, str):
           continue
         override = _config_mod.get_schedule_override(f'{f.stem}.{template_name}')
+        if 'disabled' in override and _coerce_bool(
+          override['disabled'], f'disabled override for {f.stem}.{template_name}'
+        ):
+          logger.warning('%s.%s: disabled only stops scheduled runs. Webhooks remain active.', f.stem, template_name)
         private = resolve_private(template, override, f'{f.stem}.{template_name}')
         _webhook_private[integration] = _webhook_private.get(integration, False) or private
 
@@ -1845,6 +1863,36 @@ def _make_scheduler() -> BackgroundScheduler:
   )
 
 
+def _run_preflight(loaded_integrations: set[str]) -> None:
+  from integrations import tmdb
+
+  # TMDb is shared by other integrations, so it has no scheduled job of its own.
+  targets = set(loaded_integrations)
+  if tmdb.is_configured():
+    targets.add('tmdb')
+    _health_mod.register('tmdb')
+  for name in sorted(targets):
+    try:
+      mod = tmdb if name == 'tmdb' else _get_integration(name)
+      if hasattr(mod, 'preflight'):
+        mod.preflight()
+        if name == 'tmdb':
+          _health_mod.record_success(name)
+    except _http.CredentialError as e:
+      # The credential is bad, which is worth surfacing now rather than
+      # whenever this integration's cron next fires — up to a day later for the
+      # daily ones. Recorded as an error so /health reports it and #504
+      # alerting picks it up. Startup deliberately continues: one expired token
+      # should not take the board down. (#503)
+      logger.error('%s', _http.redact(str(e)))
+      _health_mod.record_error(name, _http.redact(str(e)))
+    except Exception as e:  # noqa: BLE001
+      # Anything else — a 500, a timeout, DNS at boot — is not an expired
+      # token. Logged, but not recorded, so /health keeps meaning "your
+      # credential is bad" rather than "something was briefly flaky".
+      logger.warning('preflight for %r failed: %s', name, _http.redact(str(e)))
+
+
 def main() -> None:
   parser = argparse.ArgumentParser(
     prog='e-note-ion',
@@ -1945,24 +1993,7 @@ def main() -> None:
     data = job.args[1]
     if 'integration' in data:
       loaded_integrations.add(data['integration'])
-  for name in loaded_integrations:
-    try:
-      mod = _get_integration(name)
-      if hasattr(mod, 'preflight'):
-        mod.preflight()
-    except _http.CredentialError as e:
-      # The credential is bad, which is worth surfacing now rather than
-      # whenever this integration's cron next fires — up to a day later for the
-      # daily ones. Recorded as an error so /health reports it and #504
-      # alerting picks it up. Startup deliberately continues: one expired token
-      # should not take the board down. (#503)
-      logger.error('%s', _http.redact(str(e)))
-      _health_mod.record_error(name, _http.redact(str(e)))
-    except Exception as e:  # noqa: BLE001
-      # Anything else — a 500, a timeout, DNS at boot — is not an expired
-      # token. Logged, but not recorded, so /health keeps meaning "your
-      # credential is bad" rather than "something was briefly flaky".
-      logger.warning('preflight for %r failed: %s', name, _http.redact(str(e)))
+  _run_preflight(loaded_integrations)
 
   display = threading.Thread(target=worker, daemon=True, name='display')
   display.start()

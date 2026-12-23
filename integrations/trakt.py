@@ -429,7 +429,7 @@ def get_variables_calendar() -> dict[str, list[list[str]]]:
 
   global _calendar_cache
 
-  today = datetime.now().strftime('%Y-%m-%d')
+  today = _config_mod.today().isoformat()
   url = f'{_TRAKT_API_BASE}/calendars/my/shows/{today}/{days}'
   try:
     r = fetch_with_retry('GET', url, headers=_request_headers(token, client_id), timeout=10)

@@ -1360,15 +1360,19 @@ def test_validate_template_invalid_truncation_raises() -> None:
 def test_validate_template_no_templates_no_integration_raises() -> None:
   t = _base_template()
   del t['templates']
-  with pytest.raises(ValueError, match='templates.*integration|integration.*templates'):
+  with pytest.raises(ValueError, match='templates'):
     _mod._validate_template('ctx.tmpl', t)
 
 
-def test_validate_template_integration_only_passes() -> None:
+def test_scheduled_integration_requires_a_layout() -> None:
   t = _base_template()
   del t['templates']
   t['integration'] = 'bart'
-  _mod._validate_template('ctx.tmpl', t)
+  with pytest.raises(ValueError, match=r'ctx\.tmpl.*templates'):
+    _mod._validate_template('ctx.tmpl', t)
+  t['templates'] = []
+  with pytest.raises(ValueError, match='templates'):
+    _mod._validate_template('ctx.tmpl', t)
 
 
 def test_validate_template_both_templates_and_integration_passes() -> None:
@@ -2620,6 +2624,7 @@ def test_load_file_warns_and_skips_unknown_integration(
     'templates': {
       'test': {
         'integration': 'notreal',
+        'templates': [{'format': ['UNKNOWN']}],
         'schedule': {'cron': '0 8 * * *', 'hold': 60, 'timeout': 120},
         'priority': 5,
       }
@@ -3111,7 +3116,9 @@ def test_register_webhook_private_flags_skips_malformed_files(
   assert _mod._webhook_private['plex'] is True
 
 
-def test_register_webhook_private_flags_honors_override(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+def test_register_webhook_private_flags_honors_override(
+  monkeypatch: pytest.MonkeyPatch, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
   """A config override of private = false is respected during registration."""
   content = tmp_path / 'content'
   (content / 'contrib').mkdir(parents=True)
@@ -3132,9 +3139,12 @@ def test_register_webhook_private_flags_honors_override(monkeypatch: pytest.Monk
   )
   monkeypatch.chdir(tmp_path)
   monkeypatch.setattr(_mod, '_webhook_private', {})
-  monkeypatch.setattr(_mod._config_mod, 'get_schedule_override', lambda template_id: {'private': False})
+  monkeypatch.setattr(
+    _mod._config_mod, 'get_schedule_override', lambda template_id: {'private': False, 'disabled': True}
+  )
   _mod._register_webhook_private_flags()
   assert _mod._webhook_private['plex'] is False
+  assert 'plex.now_playing: disabled only stops scheduled runs' in caplog.text
 
 
 def test_resolve_private_override_precedence() -> None:

@@ -57,18 +57,22 @@ def test_tmdb_preflight_is_a_noop_when_unconfigured(monkeypatch: pytest.MonkeyPa
 
 
 def _run_preflight(mod: Any) -> None:
-  """Mirror scheduler.py's preflight loop for one integration."""
   import scheduler as _sched
 
   with patch.object(_sched, '_get_integration', return_value=mod):
-    with patch.object(_sched, 'load_content'):
-      try:
-        mod.preflight()
-      except _http.CredentialError as e:
-        _sched.logger.error('%s', _http.redact(str(e)))
-        _health_mod.record_error('probe', _http.redact(str(e)))
-      except Exception as e:  # noqa: BLE001
-        _sched.logger.warning('preflight for %r failed: %s', 'probe', _http.redact(str(e)))
+    _sched._run_preflight({'probe'})
+
+
+def test_tmdb_credential_failure_is_reported_without_a_job(monkeypatch: pytest.MonkeyPatch) -> None:
+  import scheduler as _sched
+
+  _health_mod.reset()
+  _health_mod.init()
+  monkeypatch.setattr(_config_mod, '_config', {'tmdb': {'api_key': 'test'}})
+  with patch('integrations.tmdb.preflight', side_effect=_http.CredentialError('rejected')):
+    _sched._run_preflight(set())
+  assert _health_mod.get_summary()['integrations']['tmdb']['status'] == 'error'
+  _health_mod.reset()
 
 
 def test_credential_failure_marks_the_integration_unhealthy() -> None:

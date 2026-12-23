@@ -662,6 +662,13 @@ def test_get_variables_last_dive_bad_format(monkeypatch: pytest.MonkeyPatch) -> 
     dc.get_variables_last_dive()
 
 
+def test_last_dive_in_scheduler_timezone(sydney_midnight: None, monkeypatch: pytest.MonkeyPatch) -> None:
+  import config as _config_mod
+
+  monkeypatch.setattr(_config_mod, '_config', _last_dive_config('2026-09-20'))
+  assert dc.get_variables_last_dive()['days_ago'] == [['1 DAY AGO']]
+
+
 def test_get_variables_last_dive_today(monkeypatch: pytest.MonkeyPatch) -> None:
   from datetime import date
   from unittest.mock import patch
@@ -669,8 +676,7 @@ def test_get_variables_last_dive_today(monkeypatch: pytest.MonkeyPatch) -> None:
   import config as _config_mod
 
   monkeypatch.setattr(_config_mod, '_config', _last_dive_config('2026-03-12'))
-  with patch('integrations.diving.datetime') as mock_dt:
-    mock_dt.now.return_value.date.return_value = date(2026, 3, 12)
+  with patch('config.today', return_value=date(2026, 3, 12)):
     result = dc.get_variables_last_dive()
   assert result['days_ago'] == [['TODAY']]
 
@@ -682,8 +688,7 @@ def test_get_variables_last_dive_1_day(monkeypatch: pytest.MonkeyPatch) -> None:
   import config as _config_mod
 
   monkeypatch.setattr(_config_mod, '_config', _last_dive_config('2026-03-11'))
-  with patch('integrations.diving.datetime') as mock_dt:
-    mock_dt.now.return_value.date.return_value = date(2026, 3, 12)
+  with patch('config.today', return_value=date(2026, 3, 12)):
     result = dc.get_variables_last_dive()
   assert result['days_ago'] == [['1 DAY AGO']]
 
@@ -695,8 +700,7 @@ def test_get_variables_last_dive_n_days(monkeypatch: pytest.MonkeyPatch) -> None
   import config as _config_mod
 
   monkeypatch.setattr(_config_mod, '_config', _last_dive_config('2026-02-26'))
-  with patch('integrations.diving.datetime') as mock_dt:
-    mock_dt.now.return_value.date.return_value = date(2026, 3, 12)
+  with patch('config.today', return_value=date(2026, 3, 12)):
     result = dc.get_variables_last_dive()
   assert result['days_ago'] == [['14 DAYS AGO']]
 
@@ -708,8 +712,7 @@ def test_get_variables_last_dive_future_clamped(monkeypatch: pytest.MonkeyPatch)
   import config as _config_mod
 
   monkeypatch.setattr(_config_mod, '_config', _last_dive_config('2026-03-13'))
-  with patch('integrations.diving.datetime') as mock_dt:
-    mock_dt.now.return_value.date.return_value = date(2026, 3, 12)
+  with patch('config.today', return_value=date(2026, 3, 12)):
     result = dc.get_variables_last_dive()
   assert result['days_ago'] == [['TODAY']]
 

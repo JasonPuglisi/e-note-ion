@@ -10,7 +10,7 @@
 #   api_key — API key from web.parcelapp.net
 
 import logging
-from datetime import date, datetime
+from datetime import datetime
 
 import requests
 
@@ -63,6 +63,8 @@ def _carrier_color(carrier_code: str) -> str:
 
 def _detail_line(status_code: int, date_expected: str | None) -> str:
   """Build the detail line (row 3) from status and expected date."""
+  import config as _config_mod
+
   if status_code in _PROBLEMS:
     return _PROBLEMS[status_code]
   if status_code == _OUT_FOR_DELIVERY:
@@ -73,7 +75,7 @@ def _detail_line(status_code: int, date_expected: str | None) -> str:
     expected = datetime.strptime(date_expected[:10], '%Y-%m-%d').date()
   except ValueError:
     return ''
-  today = date.today()
+  today = _config_mod.today()
   delta = (expected - today).days
   if delta < 0:
     return 'OVERDUE'

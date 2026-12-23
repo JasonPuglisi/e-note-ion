@@ -145,6 +145,17 @@ def test_fmt_pct(delta: int, start: int, expected: str) -> None:
 # ---------------------------------------------------------------------------
 
 
+def test_lookback_uses_scheduler_date(monkeypatch: pytest.MonkeyPatch, sydney_midnight: None) -> None:
+  import config as _config_mod
+
+  monkeypatch.setattr(_config_mod, '_config', _patched_config())
+  monkeypatch.setattr(ynab, '_cache', None)
+  monkeypatch.setattr(ynab, '_resolved_budget_id', None)
+  with patch('integrations.ynab.fetch_with_retry', _mock_fetch([_account(100_000)], [])) as fetch:
+    ynab.get_variables()
+  assert fetch.call_args.kwargs['params']['since_date'] == '2026-08-21'
+
+
 def test_get_variables_positive_delta(monkeypatch: pytest.MonkeyPatch) -> None:
   import config as _config_mod
 

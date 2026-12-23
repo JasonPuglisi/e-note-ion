@@ -206,7 +206,7 @@ def get_variables() -> dict[str, list[list[str]]]:
   net_worth = sum(a['balance'] for a in accounts_data if not a.get('closed') and not a.get('deleted'))
 
   # Fetch transactions since the same calendar day one month ago
-  lookback = _same_day_last_month(date.today()).isoformat()
+  lookback = _same_day_last_month(_config_mod.today()).isoformat()
   try:
     txn_resp = fetch_with_retry(
       'GET',

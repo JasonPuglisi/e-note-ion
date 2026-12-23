@@ -574,6 +574,8 @@ def _log_summary() -> None:
             last_err = event.error_message
             break
         problems.append(f'  {s.value}: {name} ({ok}/{total} ok, last error: "{last_err}")')
+      elif s == Status.OVERDUE:
+        problems.append(f'  overdue: {name}')
       elif s == Status.UNKNOWN:
         age_min = round((time.time() - state.registered_at) / 60)
         problems.append(f'  unknown: {name} (registered {age_min}m ago, no events yet)')
@@ -636,14 +638,9 @@ def check_status_transition(now: float | None = None) -> tuple[str, str] | None:
   current = overall_status()
 
   with _lock:
-    baseline = _notified_status
-    if baseline is None:
-      # First evaluation establishes the baseline without notifying — otherwise
-      # every restart would announce a transition into whatever it starts in.
-      _notified_status = current
-      _pending_status = None
-      return None
-
+    # A problem present at startup gets the same confirmation window as a
+    # later one. Recovering before confirmation must not send a recovery.
+    baseline = _notified_status or Status.HEALTHY
     if current == baseline:
       _pending_status = None
       return None

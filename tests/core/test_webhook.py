@@ -131,6 +131,18 @@ def reset_hold_interrupt() -> Generator[None, None, None]:
 # ---------------------------------------------------------------------------
 
 
+def test_unwritable_webhook_config_stops_before_listening(monkeypatch: pytest.MonkeyPatch) -> None:
+  monkeypatch.setattr(_config_mod, '_config', {'webhook': {}})
+  with (
+    patch('config.write_config_section', side_effect=PermissionError()),
+    patch('getpass.getuser', return_value='board-user'),
+    patch.object(_mod, 'ThreadingHTTPServer') as listener,
+    pytest.raises(SystemExit, match=r'config.toml.*board-user.*write access'),
+  ):
+    _mod._start_webhook_server()
+  listener.assert_not_called()
+
+
 def test_webhook_server_not_started_when_no_section(
   monkeypatch: pytest.MonkeyPatch,
 ) -> None:
