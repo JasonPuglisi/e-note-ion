@@ -1603,6 +1603,11 @@ def _load_file(
     logger.info('  · %s  disabled', template_name)
 
 
+# Webhook integrations read their templates next to the installed code, even
+# when a user starts the scheduler from an unrelated working directory.
+_BUNDLED_CONTENT = Path(__file__).resolve().parent / 'content' / 'contrib'
+
+
 def _register_webhook_private_flags() -> None:
   """Populate _webhook_private from every content file on disk.
 
@@ -1615,8 +1620,12 @@ def _register_webhook_private_flags() -> None:
   Best-effort: unreadable or malformed files are logged at debug and skipped —
   the load pass that follows reports them at warning level.
   """
-  for directory in ('user', 'contrib'):
-    path = Path('content') / directory
+  # Always include the files the webhook handlers actually read, even if the
+  # working directory contains an unrelated or incomplete content/contrib.
+  paths = [Path('content/user'), Path('content/contrib')]
+  if paths[-1].resolve() != _BUNDLED_CONTENT:
+    paths.append(_BUNDLED_CONTENT)
+  for path in paths:
     if not path.is_dir():
       continue
     for f in sorted(path.glob('*.json')):
@@ -1676,6 +1685,8 @@ def load_content(
           logger.warning('failed to load %s: %s', f, e)
 
   contrib_path = Path('content') / 'contrib'
+  if not contrib_path.is_dir():
+    contrib_path = _BUNDLED_CONTENT
   if contrib_path.is_dir() and content_enabled:
     for f in sorted(contrib_path.glob('*.json')):
       if _enabled(f.stem):

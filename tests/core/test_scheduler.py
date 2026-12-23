@@ -450,12 +450,16 @@ def test_load_content_user_loaded_when_star(
   sched: BackgroundScheduler, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
   """content_enabled={'*'} loads user files alongside contrib."""
+  monkeypatch.setattr(_mod, '_integrations', {})
+  monkeypatch.setattr(_mod, '_webhook_private', {})
   user_dir = tmp_path / 'content' / 'user'
   user_dir.mkdir(parents=True)
   _make_file(user_dir, 'mine.json')
   monkeypatch.chdir(tmp_path)
   _mod.load_content(sched, content_enabled={'*'})
-  assert len(sched.get_jobs()) == 1
+  ids = {job.id for job in sched.get_jobs()}
+  assert any(job_id.startswith('user.mine.') for job_id in ids)
+  assert any(job_id.startswith('contrib.bart.') for job_id in ids)
 
 
 # --- _load_file schedule overrides ---
@@ -3000,8 +3004,11 @@ def test_worker_skips_private_webhook_message_without_registry(monkeypatch: pyte
   mock_set.assert_not_called()
 
 
-def test_register_webhook_private_flags_ignores_content_enabled(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_register_webhook_private_flags_ignores_content_enabled(
+  monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
   """Private flags register for every webhook template on disk, loaded or not."""
+  monkeypatch.chdir(tmp_path)
   monkeypatch.setattr(_mod, '_webhook_private', {})
   monkeypatch.setattr(_mod._config_mod, 'get_schedule_override', lambda template_id: {})
   _mod._register_webhook_private_flags()
@@ -3026,7 +3033,7 @@ def test_register_webhook_private_flags_skips_malformed_files(
           'notification': {
             'webhook': True,
             'private': True,
-            'integration': 'notion',
+            'integration': 'custom',
             'priority': 5,
             'schedule': {'hold': 60, 'timeout': 60},
           }
@@ -3038,7 +3045,9 @@ def test_register_webhook_private_flags_skips_malformed_files(
   monkeypatch.setattr(_mod, '_webhook_private', {})
   monkeypatch.setattr(_mod._config_mod, 'get_schedule_override', lambda template_id: {})
   _mod._register_webhook_private_flags()
-  assert _mod._webhook_private == {'notion': True}
+  assert _mod._webhook_private['custom'] is True
+  # Local files must not hide the shipped templates used by the webhook handlers.
+  assert _mod._webhook_private['plex'] is True
 
 
 def test_register_webhook_private_flags_honors_override(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
@@ -3064,7 +3073,7 @@ def test_register_webhook_private_flags_honors_override(monkeypatch: pytest.Monk
   monkeypatch.setattr(_mod, '_webhook_private', {})
   monkeypatch.setattr(_mod._config_mod, 'get_schedule_override', lambda template_id: {'private': False})
   _mod._register_webhook_private_flags()
-  assert _mod._webhook_private == {'plex': False}
+  assert _mod._webhook_private['plex'] is False
 
 
 def test_resolve_private_override_precedence() -> None:
