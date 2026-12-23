@@ -9,6 +9,7 @@
 # imported in tests without a real config file present.
 
 import errno
+import logging
 import os
 import re
 import sys
@@ -133,6 +134,14 @@ def _atomic_write(text: str) -> None:
   with EBUSY. The fallback is exactly the previous behaviour, so those installs
   are no worse off than before; every other install gains atomicity.
   """
+  try:
+    tomllib.loads(text)
+  except tomllib.TOMLDecodeError:
+    # Neither the candidate nor the parser's message belongs in a log: both
+    # can contain credentials. Do this before opening even a temporary file.
+    logging.getLogger(__name__).error('Refusing to write invalid TOML to %s', _CONFIG_PATH)
+    raise ValueError('Generated config does not parse as TOML') from None
+
   directory = _CONFIG_PATH.resolve().parent
   try:
     mode = _CONFIG_PATH.stat().st_mode & 0o777
@@ -154,8 +163,6 @@ def _atomic_write(text: str) -> None:
     tmp.unlink(missing_ok=True)
     if e.errno not in _REPLACE_UNSUPPORTED:
       raise
-    import logging
-
     logging.getLogger(__name__).debug('config: atomic replace unavailable (%s), writing in place', e.strerror)
     _CONFIG_PATH.write_text(text)
   except BaseException:
@@ -181,52 +188,7 @@ def write_section_values(section: str, values: Mapping[str, str | int]) -> None:
   Raises FileNotFoundError if config.toml does not exist.
   Raises ValueError if the section header is not found in the file.
   """
-  with _write_lock:
-    if not _CONFIG_PATH.exists():
-      raise FileNotFoundError(f'config.toml not found at {_CONFIG_PATH.resolve()}')
-
-    lines = _CONFIG_PATH.read_text().splitlines(keepends=True)
-
-    section_start: int | None = None
-    section_end = len(lines)
-
-    for i, line in enumerate(lines):
-      stripped = line.strip()
-      if stripped == f'[{section}]':
-        section_start = i + 1
-      elif section_start is not None and stripped.startswith('[') and not stripped.startswith('#'):
-        section_end = i
-        break
-
-    if section_start is None:
-      raise ValueError(f'No [{section}] section found in config.toml')
-
-    section_lines = list(lines[section_start:section_end])
-
-    for key, value in values.items():
-      val_str = _toml_str(value) if isinstance(value, str) else str(value)
-      new_line = f'{key} = {val_str}\n'
-      found = False
-      for j, sl in enumerate(section_lines):
-        if re.match(rf'^{re.escape(key)}\s*=', sl):
-          section_lines[j] = new_line
-          found = True
-          break
-        if re.match(rf'^#\s*{re.escape(key)}\s*=', sl):
-          section_lines[j] = new_line
-          found = True
-          break
-      if not found:
-        # Insert before any trailing blank lines so section separators
-        # stay between sections rather than before the new key.
-        insert_at = len(section_lines)
-        while insert_at > 0 and section_lines[insert_at - 1].strip() == '':
-          insert_at -= 1
-        section_lines.insert(insert_at, new_line)
-
-    lines[section_start:section_end] = section_lines
-    _atomic_write(''.join(lines))
-    _config.setdefault(section, {}).update(values)
+  _write_section(section, values, create=False)
 
 
 def get_timezone() -> ZoneInfo | None:
@@ -358,6 +320,57 @@ def get_message_friend(name: str) -> dict[str, Any] | None:
   return dict(friend) if isinstance(friend, dict) else None
 
 
+def _read_statements() -> list[str]:
+  """Keep comments and whitespace, grouping multiline values into one editable unit."""
+  text = _CONFIG_PATH.read_text()
+  # Check the input first. A parse error below then means the statement
+  # continues on the next line, including nested arrays or a multiline string.
+  tomllib.loads(text)
+  if not text:
+    return []
+  statements: list[str] = []
+  pending = ''
+  # Only a newline ends a physical TOML line. str.splitlines() also
+  # splits Unicode line separators that can appear inside a string.
+  for line in text.removesuffix('\n').split('\n'):
+    pending += line + '\n'
+    try:
+      tomllib.loads(pending)
+    except tomllib.TOMLDecodeError:
+      continue
+    statements.append(pending)
+    pending = ''
+  if pending:
+    raise ValueError('Incomplete TOML statement in config.toml')
+  return statements
+
+
+def _section_ranges(statements: list[str]) -> list[tuple[tuple[str, ...], int, int]]:
+  """Return each header's path, index and exclusive end. Arrays of tables delimit sections too."""
+  starts = [i for i, line in enumerate(statements) if line.lstrip().startswith('[')]
+  sections: list[tuple[tuple[str, ...], int, int]] = []
+  for start, end in zip(starts, starts[1:] + [len(statements)], strict=False):
+    # A standalone header parses into a chain of nested, empty tables.
+    # Let tomllib handle quoted components, inner spaces and comments.
+    node = tomllib.loads(statements[start])
+    path: list[str] = []
+    while isinstance(node, dict) and node:
+      key, node = next(iter(node.items()))
+      path.append(key)
+    sections.append((tuple(path) if isinstance(node, dict) else (), start, end))
+  return sections
+
+
+def _render(value: str | int | bool | list[str]) -> str:
+  if isinstance(value, bool):
+    return 'true' if value else 'false'
+  if isinstance(value, list):
+    return '[' + ', '.join(_toml_str(item) for item in value) + ']'
+  if isinstance(value, int):
+    return str(value)
+  return _toml_str(value)
+
+
 def write_config_section(section: str, values: Mapping[str, str | int | bool | list[str]]) -> None:
   """Create-or-update a config section in config.toml.
 
@@ -369,97 +382,46 @@ def write_config_section(section: str, values: Mapping[str, str | int | bool | l
   Always produces exactly one blank line between sections and a trailing newline.
   Updates the in-memory config cache.
   """
+  _write_section(section, values, create=True)
+
+
+def _write_section(section: str, values: Mapping[str, str | int | bool | list[str]], *, create: bool) -> None:
   with _write_lock:
-    if not _CONFIG_PATH.exists():
-      raise FileNotFoundError(f'config.toml not found at {_CONFIG_PATH.resolve()}')
-
-    lines = _CONFIG_PATH.read_text().splitlines(keepends=True)
-    header = f'[{section}]'
-
-    section_start: int | None = None
-    section_end = len(lines)
-
-    for i, line in enumerate(lines):
-      stripped = line.strip()
-      if stripped == header:
-        section_start = i + 1
-      elif section_start is not None and stripped.startswith('[') and not stripped.startswith('#'):
-        section_end = i
-        break
-
-    def _render(v: str | int | bool | list[str]) -> str:
-      if isinstance(v, bool):
-        return 'true' if v else 'false'
-      if isinstance(v, list):
-        return '[' + ', '.join(_toml_str(item) for item in v) + ']'
-      if isinstance(v, int):
-        return str(v)
-      return _toml_str(v)
-
-    if section_start is not None:
-      section_lines = list(lines[section_start:section_end])
-      for key, value in values.items():
-        new_line = f'{key} = {_render(value)}\n'
-        found = False
-        for j, sl in enumerate(section_lines):
-          if re.match(rf'^{re.escape(key)}\s*=', sl):
-            section_lines[j] = new_line
-            found = True
-            break
-          if re.match(rf'^#\s*{re.escape(key)}\s*=', sl):
-            section_lines[j] = new_line
-            found = True
-            break
-        if not found:
-          insert_at = len(section_lines)
-          while insert_at > 0 and section_lines[insert_at - 1].strip() == '':
-            insert_at -= 1
-          section_lines.insert(insert_at, new_line)
-      lines[section_start:section_end] = section_lines
-    else:
-      # Find insertion point: after the last section that shares our parent prefix
-      # (e.g. 'webhook.credentials.bob' groups with 'webhook.credentials.alice').
-      parent_prefix = '.'.join(section.split('.')[:-1])
-      sibling_end: int | None = None
-      i = 0
-      while i < len(lines):
-        stripped = lines[i].strip()
-        if stripped.startswith('[') and not stripped.startswith('#'):
-          inner = stripped[1:].rstrip(']')
-          if inner == parent_prefix or inner.startswith(f'{parent_prefix}.'):
-            j = i + 1
-            while j < len(lines):
-              if lines[j].strip().startswith('[') and not lines[j].strip().startswith('#'):
-                break
-              j += 1
-            sibling_end = j
-        i += 1
-
-      new_lines = [f'{header}\n']
-      for key, value in values.items():
-        new_lines.append(f'{key} = {_render(value)}\n')
-
-      if sibling_end is not None and sibling_end < len(lines):
-        # Insert between two sections: append a trailing blank line so the
-        # section that follows keeps its preceding separator.
+    lines = _read_statements()
+    path = tuple(section.split('.'))
+    sections = _section_ranges(lines)
+    bounds = next(((i, j) for name, i, j in sections if name == path), None)
+    if bounds is None:
+      if not create:
+        raise ValueError(f'No [{section}] section found in config.toml')
+      parent = path[:-1]
+      end = max((j for name, _, j in sections if parent and name[: len(parent)] == parent), default=len(lines))
+      new_lines = [f'[{section}]\n', *(f'{key} = {_render(value)}\n' for key, value in values.items())]
+      if end and lines[end - 1].strip():
+        new_lines.insert(0, '\n')
+      if end < len(lines):
         new_lines.append('\n')
-        lines[sibling_end:sibling_end] = new_lines
-      else:
-        # Append at end: strip any trailing blank lines, add exactly one separator.
-        while lines and lines[-1].strip() == '':
-          lines.pop()
-        if lines and not lines[-1].endswith('\n'):
-          lines[-1] += '\n'
-        lines.append('\n')
-        lines.extend(new_lines)
+      lines[end:end] = new_lines
+    else:
+      start, end = bounds
+      body = lines[start + 1 : end]
+      for key, value in values.items():
+        replacement = f'{key} = {_render(value)}\n'
+        # Prefer an active key over an example earlier in the same table.
+        index = next((i for i, line in enumerate(body) if key in tomllib.loads(line)), None)
+        if index is None:
+          commented = re.compile(rf'^\s*#\s*{re.escape(key)}\s*=')
+          index = next((i for i, line in enumerate(body) if commented.match(line)), None)
+        if index is None:
+          insert_at = len(body)
+          while insert_at and not body[insert_at - 1].strip():
+            insert_at -= 1
+          body.insert(insert_at, replacement)
+        else:
+          body[index] = replacement
+      lines[start + 1 : end] = body
 
-    # Ensure file ends with a single newline.
-    while lines and lines[-1] == '\n' and len(lines) >= 2 and lines[-2] == '\n':
-      lines.pop()
-    if lines and not lines[-1].endswith('\n'):
-      lines[-1] += '\n'
-
-    _atomic_write(''.join(lines))
+    _atomic_write(''.join(lines).rstrip('\n') + '\n')
 
     cache_section(section, values)
 
@@ -488,25 +450,12 @@ def delete_config_section(section: str) -> None:
   Raises FileNotFoundError if config.toml does not exist.
   """
   with _write_lock:
-    if not _CONFIG_PATH.exists():
-      raise FileNotFoundError(f'config.toml not found at {_CONFIG_PATH.resolve()}')
-
-    lines = _CONFIG_PATH.read_text().splitlines(keepends=True)
-    header = f'[{section}]'
-
-    section_start: int | None = None
-    section_end = len(lines)
-
-    for i, line in enumerate(lines):
-      stripped = line.strip()
-      if stripped == header:
-        section_start = i
-      elif section_start is not None and stripped.startswith('[') and not stripped.startswith('#'):
-        section_end = i
-        break
-
-    if section_start is None:
-      return  # nothing to delete
+    lines = _read_statements()
+    path = tuple(section.split('.'))
+    bounds = next(((i, j) for name, i, j in _section_ranges(lines) if name == path), None)
+    if bounds is None:
+      return
+    section_start, section_end = bounds
 
     # Delete the section header through to (but not including) the next section.
     # section_end already covers any trailing blank lines between this section
