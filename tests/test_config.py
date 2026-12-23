@@ -816,3 +816,62 @@ def test_dotted_sections_read_through_every_accessor(monkeypatch: pytest.MonkeyP
 def test_missing_dotted_key_names_the_full_section() -> None:
   with pytest.raises(ValueError, match=r'\[google\.auth\]\.access_token'):
     _mod.get('google.auth', 'access_token')
+
+
+@pytest.mark.parametrize('header', ['[scheduler]  # notes', '[ scheduler ]', '[ "scheduler" ]'])
+def test_header_variants_are_updated_in_place(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, header: str) -> None:
+  cfg = _setup_wcs(tmp_path, monkeypatch, f'{header}\n# quiet = true\n  quiet = false\n')
+  _mod.write_config_section('scheduler', {'quiet': True})
+  _mod.write_section_values('scheduler', {'model': 'note'})
+  assert tomllib.loads(cfg.read_text()) == {'scheduler': {'quiet': True, 'model': 'note'}}
+  assert header in cfg.read_text()
+  assert '# quiet = true' in cfg.read_text()
+
+
+def test_edit_and_delete_commented_dotted_header(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+  cfg = _setup_wcs(tmp_path, monkeypatch, '[ trakt . auth ] # note\nexpires_at = 1\n[weather]\ncity = "A"\n')
+  _mod.write_config_section('trakt.auth', {'expires_at': 2})
+  assert tomllib.loads(cfg.read_text())['trakt']['auth'] == {'expires_at': 2}
+  _mod.delete_config_section('trakt.auth')
+  assert tomllib.loads(cfg.read_text()) == {'weather': {'city': 'A'}}
+
+
+def test_insert_after_nested_arrays_and_replace_multiline_value(
+  tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+  cfg = _setup_wcs(tmp_path, monkeypatch, '[scheduler]\nitems = [\n  [1, 2],\n  [3, 4],\n]\n\n[other]\nvalue = 1\n')
+  _mod.write_section_values('scheduler', {'model': 'flagship'})
+  parsed = tomllib.loads(cfg.read_text())
+  assert parsed['scheduler'] == {'items': [[1, 2], [3, 4]], 'model': 'flagship'}
+  _mod.write_config_section('scheduler', {'items': ['new']})
+  parsed = tomllib.loads(cfg.read_text())
+  assert parsed['scheduler']['items'] == ['new']
+  assert parsed['other'] == {'value': 1}
+
+
+def test_header_inside_multiline_string_is_not_a_section(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+  cfg = _setup_wcs(tmp_path, monkeypatch, '[a]\ntext = """abc\n[b]\n\n\nnext"""\n[b]\nx = 2\n')
+  _mod.delete_config_section('b')
+  assert tomllib.loads(cfg.read_text()) == {'a': {'text': 'abc\n[b]\n\n\nnext'}}
+
+
+def test_invalid_generated_toml_never_replaces_file(
+  tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+  original = '[scheduler]\nmodel = "note"\n'
+  cfg = _setup_wcs(tmp_path, monkeypatch, original)
+  with pytest.raises(ValueError, match='TOML'):
+    _mod._atomic_write('[scheduler]\nmodel = "private-example')
+  assert cfg.read_text() == original
+  assert 'Refusing to write invalid TOML' in caplog.text
+  assert 'private-example' not in caplog.text
+
+
+def test_invalid_existing_toml_is_left_alone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+  original = '[scheduler]\n"private-example" = 1\n"private-example" = 2\n'
+  cfg = _setup_wcs(tmp_path, monkeypatch, original)
+  with pytest.raises(ValueError, match='existing TOML') as exc:
+    _mod.write_config_section('scheduler', {'quiet': True})
+  assert cfg.read_text() == original
+  assert not _mod._config
+  assert 'private-example' not in str(exc.value)
