@@ -75,6 +75,7 @@ def _make_mock_response(vcard: str) -> MagicMock:
   xml = _CARDDAV_RESPONSE_TEMPLATE.format(vcard=vcard).encode()
   mock = MagicMock()
   mock.content = xml
+  mock.status_code = 207
   return mock
 
 
