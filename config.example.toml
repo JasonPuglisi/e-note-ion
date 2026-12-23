@@ -358,21 +358,21 @@ city = "San Francisco"
 # timeout = 1800
 # priority = 5
 
-[webhook]
-# The webhook listener, for Plex, Notion, friends' messages, quiet and public
-# mode, GET /health and GET /state. It runs whenever this section exists. To turn
-# it off, delete the [webhook] line above and any [webhook.credentials] sections.
+# The webhook listener is off by default. Uncomment [webhook] below for Plex,
+# Notion, friends' messages, quiet and public mode, GET /health and GET /state.
+# Any [webhook.credentials] section also turns it on.
 #
 # ⚠  It speaks plain HTTP. Senders outside your network need HTTPS in front of it.
 # See: https://github.com/JasonPuglisi/e-note-ion/blob/main/docs/webhook-reverse-proxy.md
 #
+# [webhook]
 # port = 8080
 # By default, only this machine can connect. In Docker that's only the container
 # itself, so set this and publish the port too. The Unraid template maps it to
 # port 32800 on the server.
 # bind = "0.0.0.0"
 
-# The app adds a credential for each of these on first start: diving, health,
+# When enabled, the listener adds a credential for each of these: diving, health,
 # message (admin), notion, plex, scheduler and state. The secret is shown once in
 # the log. Only its hash is kept here. To replace one, delete its section and
 # restart.
