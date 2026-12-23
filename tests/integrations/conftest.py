@@ -12,8 +12,6 @@ _INTEGRATION_VARS: list[tuple[str, str]] = [
   ('CALENDAR_CARDDAV_URL', 'Calendar integration (birthdays/CardDAV mode)'),
   ('BART_API_KEY', 'BART integration'),
   ('TRAKT_CLIENT_ID', 'Trakt integration'),
-  ('TRAKT_CLIENT_SECRET', 'Trakt integration'),
-  ('TRAKT_ACCESS_TOKEN', 'Trakt integration'),
   ('DISCOGS_TOKEN', 'Discogs integration'),
   ('TMDB_API_READ_ACCESS_TOKEN', 'TMDb integration'),
   ('DIVING_NDBC_STATION', 'Dive conditions integration (NDBC)'),
