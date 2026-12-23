@@ -30,8 +30,7 @@ gh api "repos/$R/rulesets/13082160" --jq '.rules[] | select(.type=="required_sta
 ## 2. Integration tests
 
 1. Refresh the keys in `.env` and the GitHub `integration` environment from the running deployment. They drift
-   separately. `TRAKT_ACCESS_TOKEN` lasts 7 days, so copy it right before step 2. The Trakt tests pass with an
-   expired one on purpose, so a pass doesn't prove the token works (#667 removes the need for it).
+   separately. Trakt tests use only the client ID and public data. Check device sign-in and refresh manually.
 2. Run `uv run pytest -m integration -v` and **read the warnings**. A deprecation warning from a live API is a finding
    even when every test passes.
 3. Check that the latest `integration` job on `main` ran its tests instead of skipping them. It can't block a merge, so

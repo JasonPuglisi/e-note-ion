@@ -218,9 +218,7 @@ just those. If a test is skipped for a missing key, the run exits with code 5.
 | `CALENDAR_PASSWORD` | App-specific password from [appleid.apple.com](https://appleid.apple.com) |
 | `BART_API_KEY` | [api.bart.gov/api/register.aspx](https://api.bart.gov/api/register.aspx) |
 | `DISCOGS_TOKEN` | [discogs.com/settings/developers](https://www.discogs.com/settings/developers) |
-| `TRAKT_CLIENT_ID` | [trakt.tv/oauth/applications](https://trakt.tv/oauth/applications) → your app |
-| `TRAKT_CLIENT_SECRET` | same app page |
-| `TRAKT_ACCESS_TOKEN` | run Trakt auth flow once and copy from `config.toml` |
+| `TRAKT_CLIENT_ID` | [developer.trakt.tv/apps](https://developer.trakt.tv/apps) → your app |
 | `TMDB_API_READ_ACCESS_TOKEN` | [themoviedb.org/settings/api](https://www.themoviedb.org/settings/api) (optional; enhances Plex/Trakt metadata) |
 | `CALENDAR_CARDDAV_URL` | `https://contacts.icloud.com/` for iCloud birthday integration |
 | `PARCEL_API_KEY` | [web.parcelapp.net](https://web.parcelapp.net) → API key (requires Parcel Premium) |
