@@ -44,6 +44,22 @@ def test_is_configured_false_empty_token(monkeypatch: pytest.MonkeyPatch) -> Non
   assert tmdb.is_configured() is False
 
 
+def test_retry_after_failure_keeps_good_titles_cached(monkeypatch: pytest.MonkeyPatch) -> None:
+  import config as _config_mod
+
+  monkeypatch.setattr(_config_mod, '_config', {'tmdb': {'api_key': 'tok'}})
+  first, recovered = MagicMock(), MagicMock()
+  first.json.return_value = {'name': 'First'}
+  recovered.json.return_value = {'name': 'Recovered'}
+  with patch.object(tmdb, 'fetch_with_retry', side_effect=[first, TimeoutError(), recovered]) as fetch:
+    assert tmdb.get_show_title(1) == 'First'
+    assert tmdb.get_show_title(2) is None
+    assert tmdb.get_show_title(2) == 'Recovered'
+    assert tmdb.get_show_title(2) == 'Recovered'
+    assert tmdb.get_show_title(1) == 'First'
+    assert fetch.call_count == 3
+
+
 # --- get_show_title ---
 
 
