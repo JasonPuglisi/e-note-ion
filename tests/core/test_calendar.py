@@ -511,7 +511,7 @@ def test_get_variables_both_modes_merged(monkeypatch: pytest.MonkeyPatch) -> Non
   fake_cal_obj = MagicMock()
   fake_cal_obj.icalendar_instance = Calendar.from_ical(caldav_event_ics)
   fake_caldav_cal = MagicMock()
-  fake_caldav_cal.get_events.return_value = [fake_cal_obj]
+  fake_caldav_cal.search.return_value = [fake_cal_obj]
 
   with patch('integrations.calendar._fetch_ics_bytes', return_value=ics):
     with patch('integrations.calendar._get_caldav_calendars', return_value=[(fake_caldav_cal, '[G]')]):
@@ -519,6 +519,10 @@ def test_get_variables_both_modes_merged(monkeypatch: pytest.MonkeyPatch) -> Non
         with patch('integrations.calendar._get_now', return_value=_FIXED_NOW):
           result = calendar.get_variables()
 
+  midnight = _FIXED_NOW.replace(hour=0, minute=0, second=0, microsecond=0)
+  fake_caldav_cal.search.assert_called_once_with(
+    event=True, start=midnight, end=midnight + timedelta(days=1), expand=False
+  )
   lines = result['events'][0]
   assert any('ICS EVENT' in ln for ln in lines), f'ICS event missing from: {lines}'
   assert any('CALDAV EVENT' in ln for ln in lines), f'CalDAV event missing from: {lines}'

@@ -435,7 +435,8 @@ def _collect_candidates_caldav(
 
   for i, (cal, color_tag) in enumerate(calendars):
     try:
-      events = cal.get_events()
+      # Query the display day, keeping recurrence expansion below so each event is expanded once.
+      events = cal.search(event=True, start=window_start, end=window_end, expand=False)
     except Exception as e:  # noqa: BLE001
       logger.warning('calendar: failed to fetch events from CalDAV calendar %d — %s', i + 1, e)
       continue
