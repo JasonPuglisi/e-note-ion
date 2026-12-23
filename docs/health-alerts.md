@@ -65,8 +65,9 @@ requests work too.
 }
 ```
 
-`vestaboard` covers sending to the board, so an outage at Vestaboard doesn't look
-like a problem with every integration. `integrations` has each one used by the
+The `vestaboard` target covers the startup board read and message delivery. A
+network failure at startup leaves scheduled jobs running. If the display worker
+stops, `vestaboard` reports `error` until you restart the scheduler. `integrations` has each one used by the
 content you've loaded, plus any with events from the last 7 days, even if you've
 since turned it off. The top-level `status` is the worst of them all.
 
