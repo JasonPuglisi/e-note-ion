@@ -34,8 +34,10 @@ import io
 import logging
 import math
 import random
+from contextlib import closing
 
 import requests
+import urllib3
 from PIL import Image
 
 from integrations.http import fetch_with_retry, redact, user_agent
@@ -136,7 +138,7 @@ def _rgb_to_oklab(r: int, g: int, b: int) -> tuple[float, float, float]:
   return L, a, b_out
 
 
-def _kmeans_dominant(pixels: list[tuple[float, float, float]]) -> tuple[float, float, float]:
+def _kmeans_dominant(pixels: list[tuple[float, float, float]], seed: bytes) -> tuple[float, float, float]:
   """Return the centroid of the best-scoring k-means cluster in Oklab space.
 
   Uses k-means++ initialization then iterates until convergence or
@@ -155,7 +157,9 @@ def _kmeans_dominant(pixels: list[tuple[float, float, float]]) -> tuple[float, f
     )
 
   # k-means++ initialization: spread starting centroids across the color space.
-  first = random.choice(pixels)  # nosec B311  # k-means++ centroid init, not a security context
+  # Use the sampled RGB bytes so a cover always produces the same clusters, independent of other callers.
+  rng = random.Random(seed)  # nosec B311  # deterministic centroid selection
+  first = rng.choice(pixels)
   centroids: list[tuple[float, float, float]] = [first]
 
   for _ in range(k - 1):
@@ -163,7 +167,7 @@ def _kmeans_dominant(pixels: list[tuple[float, float, float]]) -> tuple[float, f
     total = sum(dists)
     if total == 0:
       break
-    threshold = random.random() * total  # nosec B311  # weighted distance sampling, not a security context
+    threshold = rng.random() * total
     cumulative = 0.0
     for p, d in zip(pixels, dists):
       cumulative += d
@@ -315,7 +319,7 @@ def dominant_color_tag(image_bytes: bytes, *, fallback: str = '[Y]') -> str:
   oklab_pixels = [_rgb_to_oklab(r, g, b) for r, g, b in filtered]
 
   # Find dominant color via k-means in Oklab, scored by population × chroma.
-  L, a, b_val = _kmeans_dominant(oklab_pixels)
+  L, a, b_val = _kmeans_dominant(oklab_pixels, raw)
 
   return _oklab_to_tag(L, a, b_val)
 
@@ -353,24 +357,25 @@ def fetch_cover_color(url: str, *, fallback: str = '[Y]') -> str:
       timeout=5,
       stream=True,
     )
-    r.raise_for_status()
+    with closing(r):
+      r.raise_for_status()
 
-    # Guard against GIF placeholders served from non-placeholder URLs.
-    content_type = r.headers.get('Content-Type', '')
-    if 'image/gif' in content_type:
-      logger.debug('color: GIF response skipped (likely placeholder)')
-      return fallback
+      # Guard against GIF placeholders served from non-placeholder URLs.
+      content_type = r.headers.get('Content-Type', '')
+      if 'image/gif' in content_type:
+        logger.debug('color: GIF response skipped (likely placeholder)')
+        return fallback
 
-    # Read one byte past the cap so an oversized body is *detected* rather than
-    # silently truncated. A truncated image fails to decode and falls back,
-    # which looks identical to a corrupt image — there was no way to tell that
-    # a size limit was the cause.
-    image_bytes = r.raw.read(_MAX_IMAGE_BYTES + 1)
-    if len(image_bytes) > _MAX_IMAGE_BYTES:
-      logger.debug('color: image exceeds %d bytes, skipping (%s)', _MAX_IMAGE_BYTES, redact(url))
-      return fallback
-  except requests.RequestException as e:
-    logger.debug('color: image fetch failed — %s', e)
+      # Read one byte past the cap so an oversized body is *detected* rather than
+      # silently truncated. A truncated image fails to decode and falls back,
+      # which looks identical to a corrupt image — there was no way to tell that
+      # a size limit was the cause.
+      image_bytes = r.raw.read(_MAX_IMAGE_BYTES + 1)
+      if len(image_bytes) > _MAX_IMAGE_BYTES:
+        logger.debug('color: image exceeds %d bytes, skipping (%s)', _MAX_IMAGE_BYTES, redact(url))
+        return fallback
+  except (requests.RequestException, urllib3.exceptions.HTTPError) as e:
+    logger.debug('color: image fetch failed — %s', redact(str(e)))
     return fallback
 
   tag = dominant_color_tag(image_bytes, fallback=fallback)
