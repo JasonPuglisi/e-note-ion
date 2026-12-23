@@ -27,15 +27,10 @@ S3E3 DOORS
 - A writable `config.toml`: the sign-in is saved there. In Docker, don't mount it
   with `:ro`.
 
-> **Trakt is changing sign-in.** To keep this working:
->
-> - **January 1, 2027:** your Trakt app stops working unless you've linked a
->   GitHub account at https://developer.trakt.tv/apps.
-> - **February 1, 2027:** signing in and renewing may fail, because e-note-ion
->   still uses the old address (`api.trakt.tv`).
->
-> Details are in
-> [Trakt's announcement](https://github.com/trakt/trakt-api/discussions/1031).
+> Link a GitHub account at https://developer.trakt.tv/apps before **January 1,
+> 2027** to keep your app approved.
+> [Trakt's announcement](https://github.com/trakt/trakt-api/discussions/1031)
+> explains what changes for existing apps.
 
 ## Configuration
 
@@ -44,11 +39,7 @@ S3E3 DOORS
 1. Go to https://developer.trakt.tv/apps, link a GitHub account if asked, and
    create an app with any name.
 2. If it asks for a redirect URI, use `urn:ietf:wg:oauth:2.0:oob`.
-3. Copy the Client ID and Client Secret.
-
-e-note-ion needs both. Trakt no longer gives apps a secret by default. If yours
-has none, ask for one through **Request Production access**
-([Trakt's docs](https://developer.trakt.tv/docs/create-an-app)).
+3. Copy the Client ID.
 
 ### 2. Add it to the config
 
@@ -59,13 +50,11 @@ to `config.toml`, and restart:
 ```toml
 [trakt]
 client_id = "your-trakt-client-id"
-client_secret = "your-trakt-client-secret"
 ```
 
 | Key | Required | Description |
 |---|---|---|
 | `client_id` | Yes | From your Trakt app |
-| `client_secret` | Yes | From your Trakt app |
 | `calendar_days` | No | How many days ahead to look for the next airing. Default: `7`, maximum: `33` |
 
 ### 3. Sign in
@@ -141,7 +130,7 @@ own titles and numbers.
 - **Endpoints used:** `/calendars/my/shows/{date}/{days}`,
   `/users/me/watched/shows`, `/shows/{id}/progress/watched`,
   `/users/me/watching`, and `/oauth/device/code`, `/oauth/device/token` and
-  `/oauth/token` for signing in.
+  `/oauth/token` on `auth.trakt.tv` for signing in.
 - **Tokens:** access tokens last 7 days, and are renewed when less than a day is
   left. Each renewal replaces the refresh token, which is why `config.toml` must
   be writable.

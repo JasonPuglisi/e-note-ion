@@ -31,7 +31,7 @@ def config_with_tokens(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
   cfg_file.write_text(
     '[trakt]\n'
     'client_id = "test-id"\n'
-    'client_secret = "test-secret"\n'
+    '[trakt.auth]\n'
     'access_token = "test-access"\n'
     'refresh_token = "test-refresh"\n'
     f'expires_at = {int(time.time()) + 200000}\n'  # well above 24h threshold
@@ -42,7 +42,6 @@ def config_with_tokens(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     {
       'trakt': {
         'client_id': 'test-id',
-        'client_secret': 'test-secret',
         'auth': {
           'access_token': 'test-access',
           'refresh_token': 'test-refresh',
@@ -59,13 +58,37 @@ def config_with_tokens(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 def config_without_tokens(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
   """Return a tmp config.toml without trakt tokens."""
   cfg_file = tmp_path / 'config.toml'
-  cfg_file.write_text('[trakt]\nclient_id = "test-id"\nclient_secret = "test-secret"\n')
-  monkeypatch.setattr(_config_mod, '_config', {'trakt': {'client_id': 'test-id', 'client_secret': 'test-secret'}})
+  cfg_file.write_text('[trakt]\nclient_id = "test-id"\n')
+  monkeypatch.setattr(_config_mod, '_config', {'trakt': {'client_id': 'test-id'}})
   monkeypatch.chdir(tmp_path)
   return cfg_file
 
 
 # --- _get_token ---
+
+
+def test_preflight_ignores_legacy_secret(config_with_tokens: Path, caplog: pytest.LogCaptureFixture) -> None:
+  _config_mod._config['trakt']['client_secret'] = 'old-secret'
+  trakt.preflight()
+  assert 'client_secret is ignored and can be removed' in caplog.text
+  assert 'old-secret' not in caplog.text
+
+
+def test_data_requests_stay_on_api_host(config_with_tokens: Path) -> None:
+  with patch.object(trakt, 'fetch_with_retry', return_value=MagicMock(status_code=204)) as fetch:
+    with pytest.raises(IntegrationDataUnavailableError, match='Nothing currently playing'):
+      trakt.get_variables_watching()
+  assert fetch.call_args.args == ('GET', 'https://api.trakt.tv/users/me/watching')
+  assert fetch.call_args.kwargs['headers']['Authorization'] == 'Bearer test-access'
+
+
+def _assert_auth_headers(headers: dict[str, str]) -> None:
+  assert headers == {
+    'Content-Type': 'application/json',
+    'trakt-api-version': '2',
+    'trakt-api-key': 'test-id',
+    'User-Agent': trakt.user_agent(),
+  }
 
 
 def test_preflight_starts_auth_when_no_tokens(config_without_tokens: Path) -> None:
@@ -87,7 +110,7 @@ def test_preflight_refreshes_near_expiry_token_at_startup(tmp_path: Path, monkey
   cfg_file.write_text(
     '[trakt]\n'
     'client_id = "test-id"\n'
-    'client_secret = "test-secret"\n'
+    '[trakt.auth]\n'
     'access_token = "old-access"\n'
     'refresh_token = "test-refresh"\n'
     f'expires_at = {int(time.time()) + 3600}\n'  # 1 hour — inside 24h window
@@ -98,7 +121,6 @@ def test_preflight_refreshes_near_expiry_token_at_startup(tmp_path: Path, monkey
     {
       'trakt': {
         'client_id': 'test-id',
-        'client_secret': 'test-secret',
         'auth': {
           'access_token': 'old-access',
           'refresh_token': 'test-refresh',
@@ -121,7 +143,7 @@ def test_preflight_no_refresh_when_token_far_from_expiry(tmp_path: Path, monkeyp
   cfg_file.write_text(
     '[trakt]\n'
     'client_id = "test-id"\n'
-    'client_secret = "test-secret"\n'
+    '[trakt.auth]\n'
     'access_token = "old-access"\n'
     'refresh_token = "test-refresh"\n'
     f'expires_at = {int(time.time()) + 200000}\n'  # well outside 24h
@@ -132,7 +154,6 @@ def test_preflight_no_refresh_when_token_far_from_expiry(tmp_path: Path, monkeyp
     {
       'trakt': {
         'client_id': 'test-id',
-        'client_secret': 'test-secret',
         'auth': {
           'access_token': 'old-access',
           'refresh_token': 'test-refresh',
@@ -157,7 +178,7 @@ def test_preflight_refresh_failure_clears_tokens_and_triggers_reauth(
   cfg_file.write_text(
     '[trakt]\n'
     'client_id = "test-id"\n'
-    'client_secret = "test-secret"\n'
+    '[trakt.auth]\n'
     'access_token = "old-access"\n'
     'refresh_token = "test-refresh"\n'
     f'expires_at = {int(time.time()) + 3600}\n'
@@ -168,7 +189,6 @@ def test_preflight_refresh_failure_clears_tokens_and_triggers_reauth(
     {
       'trakt': {
         'client_id': 'test-id',
-        'client_secret': 'test-secret',
         'auth': {
           'access_token': 'old-access',
           'refresh_token': 'test-refresh',
@@ -215,7 +235,7 @@ def test_token_refresh_called_when_near_expiry(tmp_path: Path, monkeypatch: pyte
   cfg_file.write_text(
     '[trakt]\n'
     'client_id = "test-id"\n'
-    'client_secret = "test-secret"\n'
+    '[trakt.auth]\n'
     'access_token = "old-access"\n'
     'refresh_token = "test-refresh"\n'
     f'expires_at = {int(time.time()) + 100}\n'  # within 24-hour threshold
@@ -226,7 +246,6 @@ def test_token_refresh_called_when_near_expiry(tmp_path: Path, monkeypatch: pyte
     {
       'trakt': {
         'client_id': 'test-id',
-        'client_secret': 'test-secret',
         'auth': {
           'access_token': 'old-access',
           'refresh_token': 'test-refresh',
@@ -254,7 +273,7 @@ def test_get_token_refresh_called_within_24h_window(tmp_path: Path, monkeypatch:
   cfg_file.write_text(
     '[trakt]\n'
     'client_id = "test-id"\n'
-    'client_secret = "test-secret"\n'
+    '[trakt.auth]\n'
     'access_token = "old-access"\n'
     'refresh_token = "test-refresh"\n'
     f'expires_at = {expires}\n'
@@ -265,7 +284,6 @@ def test_get_token_refresh_called_within_24h_window(tmp_path: Path, monkeypatch:
     {
       'trakt': {
         'client_id': 'test-id',
-        'client_secret': 'test-secret',
         'auth': {
           'access_token': 'old-access',
           'refresh_token': 'test-refresh',
@@ -290,7 +308,7 @@ def test_get_token_refresh_failure_clears_tokens_and_triggers_reauth(
   cfg_file.write_text(
     '[trakt]\n'
     'client_id = "test-id"\n'
-    'client_secret = "test-secret"\n'
+    '[trakt.auth]\n'
     'access_token = "old-access"\n'
     'refresh_token = "test-refresh"\n'
     f'expires_at = {int(time.time()) + 100}\n'
@@ -301,7 +319,6 @@ def test_get_token_refresh_failure_clears_tokens_and_triggers_reauth(
     {
       'trakt': {
         'client_id': 'test-id',
-        'client_secret': 'test-secret',
         'auth': {
           'access_token': 'old-access',
           'refresh_token': 'test-refresh',
@@ -335,7 +352,7 @@ def test_get_token_refresh_failure_raises_unavailable_not_http_error(
   cfg_file.write_text(
     '[trakt]\n'
     'client_id = "test-id"\n'
-    'client_secret = "test-secret"\n'
+    '[trakt.auth]\n'
     'access_token = "old-access"\n'
     'refresh_token = "test-refresh"\n'
     f'expires_at = {int(time.time()) + 100}\n'
@@ -346,7 +363,6 @@ def test_get_token_refresh_failure_raises_unavailable_not_http_error(
     {
       'trakt': {
         'client_id': 'test-id',
-        'client_secret': 'test-secret',
         'auth': {
           'access_token': 'old-access',
           'refresh_token': 'test-refresh',
@@ -504,6 +520,12 @@ def test_store_tokens_writes_to_config(config_without_tokens: Path, monkeypatch:
   assert 'expires_at = ' in text
 
 
+def test_missing_token_lifetime_defaults_to_one_week(config_without_tokens: Path) -> None:
+  with patch('time.time', return_value=100):
+    trakt._store_tokens({'access_token': 'new', 'refresh_token': 'next'})
+  assert _config_mod._config['trakt']['auth']['expires_at'] == 100 + 7 * 86400
+
+
 def test_write_tokens_errors_on_missing_config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
   monkeypatch.chdir(tmp_path)
   # No config.toml in tmp_path
@@ -524,8 +546,17 @@ def test_token_refresh_updates_config(config_with_tokens: Path, monkeypatch: pyt
     'expires_in': 7776000,
   }
 
-  with patch('requests.post', return_value=mock_response):
+  with patch('requests.post', return_value=mock_response) as post:
     trakt._refresh_token()
+
+  assert post.call_args.args == ('https://auth.trakt.tv/oauth/token',)
+  _assert_auth_headers(post.call_args.kwargs['headers'])
+  assert post.call_args.kwargs['json'] == {
+    'refresh_token': 'test-refresh',
+    'client_id': 'test-id',
+    'grant_type': 'refresh_token',
+    'redirect_uri': 'urn:ietf:wg:oauth:2.0:oob',
+  }
 
   assert _config_mod._config['trakt']['auth']['access_token'] == 'refreshed-access'
   assert _config_mod._config['trakt']['auth']['refresh_token'] == 'refreshed-refresh'
@@ -580,9 +611,17 @@ def test_auth_thread_writes_tokens_on_success(
     'expires_in': 7776000,
   }
 
-  with patch('requests.post', side_effect=[code_response, token_response]):
+  with patch('requests.post', side_effect=[code_response, token_response]) as post:
     with patch('time.sleep'):
       trakt._run_auth_flow()
+
+  code, token = post.call_args_list
+  assert code.args == ('https://auth.trakt.tv/oauth/device/code',)
+  assert code.kwargs['json'] == {'client_id': 'test-id'}
+  assert token.args == ('https://auth.trakt.tv/oauth/device/token',)
+  assert token.kwargs['json'] == {'code': 'dc', 'client_id': 'test-id'}
+  for request in (code, token):
+    _assert_auth_headers(request.kwargs['headers'])
 
   text = config_without_tokens.read_text()
   assert 'access_token = "new-access"' in text

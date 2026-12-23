@@ -5,12 +5,11 @@
 # Authentication uses the OAuth device code flow (no browser redirect). On
 # first use, the scheduler prints a short code and URL to stdout; the user
 # visits the URL, enters the code, and tokens are written to config.toml.
-# Refresh starts automatically 24 hours
+# Access tokens expire every 7 days; refresh happens automatically 24 hours
 # before expiry, rotating the refresh token as required by Trakt's API.
 #
 # Required config.toml keys ([trakt]):
-#   client_id     — from https://trakt.tv/oauth/applications/new
-#   client_secret — from the same application page
+#   client_id     — from https://developer.trakt.tv/apps
 #
 # Written by auth flow (do not edit manually):
 #   access_token  — current OAuth access token
@@ -37,6 +36,7 @@ from integrations.http import CacheEntry, fetch_with_retry, user_agent
 logger = logging.getLogger(__name__)
 
 _TRAKT_API_BASE = 'https://api.trakt.tv'
+_TRAKT_AUTH_BASE = 'https://auth.trakt.tv/oauth'
 
 # Prevents multiple concurrent auth background threads.
 _device_flow = _oauth.DeviceFlow('trakt-auth')
@@ -76,7 +76,7 @@ _NEXT_UP_MAX_SHOWS = 5
 
 def _store_tokens(tokens: dict) -> None:
   """Write access_token, refresh_token, and expires_at to config.toml."""
-  expires_at = int(time.time()) + tokens.get('expires_in', 7776000)
+  expires_at = int(time.time()) + tokens.get('expires_in', 7 * 86400)
   _oauth.store(
     'trakt.auth',
     {
@@ -93,19 +93,17 @@ def _refresh_token() -> None:
 
   logger.debug('Trakt: refreshing access token')
   client_id = _config_mod.get('trakt', 'client_id')
-  client_secret = _config_mod.get('trakt', 'client_secret')
   refresh_token = _config_mod.get('trakt.auth', 'refresh_token')
 
   r = requests.post(
-    f'{_TRAKT_API_BASE}/oauth/token',
+    f'{_TRAKT_AUTH_BASE}/token',
     json={
       'refresh_token': refresh_token,
       'client_id': client_id,
-      'client_secret': client_secret,
       'redirect_uri': 'urn:ietf:wg:oauth:2.0:oob',
       'grant_type': 'refresh_token',
     },
-    headers={'Content-Type': 'application/json', 'User-Agent': user_agent()},
+    headers=_app_headers(client_id),
     timeout=10,
   )
   try:
@@ -150,13 +148,17 @@ def _get_token() -> str:
   return access_token
 
 
-def _request_headers(access_token: str, client_id: str) -> dict[str, str]:
+def _app_headers(client_id: str) -> dict[str, str]:
   return {
-    'Authorization': f'Bearer {access_token}',
+    'Content-Type': 'application/json',
     'trakt-api-version': '2',
     'trakt-api-key': client_id,
     'User-Agent': user_agent(),
   }
+
+
+def _request_headers(access_token: str, client_id: str) -> dict[str, str]:
+  return {**_app_headers(client_id), 'Authorization': f'Bearer {access_token}'}
 
 
 def _handle_api_401() -> str:
@@ -207,12 +209,11 @@ def _run_auth_flow() -> None:
 
   try:
     client_id = _config_mod.get('trakt', 'client_id')
-    client_secret = _config_mod.get('trakt', 'client_secret')
 
     r = requests.post(
-      f'{_TRAKT_API_BASE}/oauth/device/code',
+      f'{_TRAKT_AUTH_BASE}/device/code',
       json={'client_id': client_id},
-      headers={'Content-Type': 'application/json', 'User-Agent': user_agent()},
+      headers=_app_headers(client_id),
       timeout=10,
     )
     r.raise_for_status()
@@ -232,9 +233,9 @@ def _run_auth_flow() -> None:
     while time.time() < deadline:
       time.sleep(poll_interval)
       r = requests.post(
-        f'{_TRAKT_API_BASE}/oauth/device/token',
-        json={'code': device_code, 'client_id': client_id, 'client_secret': client_secret},
-        headers={'Content-Type': 'application/json', 'User-Agent': user_agent()},
+        f'{_TRAKT_AUTH_BASE}/device/token',
+        json={'code': device_code, 'client_id': client_id},
+        headers=_app_headers(client_id),
         timeout=10,
       )
       if r.status_code == 200:
@@ -261,6 +262,11 @@ def _run_auth_flow() -> None:
 
 def preflight() -> None:
   """Use the same refresh and recovery rules at startup and while polling."""
+  import config as _config_mod
+
+  if _config_mod.get_optional('trakt', 'client_secret'):
+    logger.info('Trakt: client_secret is ignored and can be removed from [trakt] in config.toml.')
+
   try:
     _get_token()
   except IntegrationDataUnavailableError as e:
