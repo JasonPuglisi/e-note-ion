@@ -82,6 +82,17 @@ that commit's Auto Release run. It reuses a matching GitHub release, retries the
 already on PyPI. Rebuilding an older version leaves `latest` and the floating Docker tags alone. For a failed CI
 run, fix or retry CI first. A new commit with an unchanged version won't trigger another release.
 
+If release creation returns HTTP 403 after a later commit changed a workflow, check the tag first. Confirm the
+version bump and its full SHA in the successful `main` CI run that triggered Auto Release. Auto Release itself
+can show a newer SHA. Set `tag` to the matching `vX.Y.Z` and `sha` to the confirmed bump SHA.
+Run `git ls-remote --exit-code --tags origin "refs/tags/$tag"`. Only exit code 2 means the tag is absent.
+In that case, run `git push origin "$sha:refs/tags/$tag"` through the authorized Git remote. Verify the
+remote tag points to that SHA. Stop on a mismatch. Never move an existing tag.
+
+If the GitHub release is missing, create it with the authorized maintainer account using
+`gh release create "$tag" --verify-tag --generate-notes --title "$tag" --latest=false`. Use `--latest` only
+for the current version. Set `run_id` to the failed Auto Release run ID and rerun all jobs with `gh run rerun "$run_id"`.
+
 Bump the version in `pyproject.toml`, with
 `uv.lock`, in the same PR as the change:
 
