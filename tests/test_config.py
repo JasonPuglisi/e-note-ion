@@ -865,3 +865,13 @@ def test_invalid_generated_toml_never_replaces_file(
   assert cfg.read_text() == original
   assert 'Refusing to write invalid TOML' in caplog.text
   assert 'private-example' not in caplog.text
+
+
+def test_invalid_existing_toml_is_left_alone(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+  original = '[scheduler]\n"private-example" = 1\n"private-example" = 2\n'
+  cfg = _setup_wcs(tmp_path, monkeypatch, original)
+  with pytest.raises(ValueError, match='existing TOML') as exc:
+    _mod.write_config_section('scheduler', {'quiet': True})
+  assert cfg.read_text() == original
+  assert not _mod._config
+  assert 'private-example' not in str(exc.value)

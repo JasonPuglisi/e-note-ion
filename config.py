@@ -181,9 +181,8 @@ def get_optional(section: str, key: str, default: str = '') -> str:
 def write_section_values(section: str, values: Mapping[str, str | int]) -> None:
   """Write key-value pairs into [section] in config.toml in-place.
 
-  Updates the in-memory config cache and persists to disk, preserving all
-  comments and other sections. Active and commented-out versions of a key are
-  both replaced. New keys are appended to the end of the section.
+  Updates the in-memory config cache and persists to disk. Prefer an active
+  key over a commented example. New keys go at the end of the section.
 
   Raises FileNotFoundError if config.toml does not exist.
   Raises ValueError if the section header is not found in the file.
@@ -325,7 +324,10 @@ def _read_statements() -> list[str]:
   text = _CONFIG_PATH.read_text()
   # Check the input first. A parse error below then means the statement
   # continues on the next line, including nested arrays or a multiline string.
-  tomllib.loads(text)
+  try:
+    tomllib.loads(text)
+  except tomllib.TOMLDecodeError:
+    raise ValueError('Cannot edit config.toml until the existing TOML is valid') from None
   if not text:
     return []
   statements: list[str] = []
@@ -375,11 +377,11 @@ def write_config_section(section: str, values: Mapping[str, str | int | bool | l
   """Create-or-update a config section in config.toml.
 
   Handles dotted section names (e.g. 'webhook.credentials.alice').
-  Supports str, int, and list[str] values (rendered as TOML inline arrays).
+  Supports str, int, bool, and list[str] values (lists render as TOML inline arrays).
   Creates the section if absent; inserts it after the last existing section
   that shares the same parent prefix (e.g. 'webhook.credentials.bob' goes
   after 'webhook.credentials.alice'), or appends at end if none exists.
-  Always produces exactly one blank line between sections and a trailing newline.
+  Separates new sections with a blank line and ensures a trailing newline.
   Updates the in-memory config cache.
   """
   _write_section(section, values, create=True)
