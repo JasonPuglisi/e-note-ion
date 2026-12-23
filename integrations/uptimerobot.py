@@ -103,6 +103,7 @@ def _fetch_monitors() -> list[dict[str, Any]]:
   api_key = _config_mod.get('uptimerobot', 'api_key')
 
   monitors: list[dict[str, Any]] = []
+  total: int | None = None
   while True:
     offset = len(monitors)
     try:
@@ -130,10 +131,19 @@ def _fetch_monitors() -> list[dict[str, Any]]:
 
     page = data.get('monitors', [])
     pagination = data.get('pagination', {})
-    if int(pagination.get('offset', offset)) != offset:
-      raise IntegrationDataUnavailableError('UptimeRobot: unexpected page offset')
+    try:
+      reported_offset = int(pagination.get('offset', offset))
+      reported_total = int(pagination.get('total', offset + len(page)))
+    except TypeError, ValueError, AttributeError:
+      raise IntegrationDataUnavailableError('UptimeRobot: invalid pagination') from None
+
+    # Never report recovery from a partial snapshot or chase a moving total indefinitely.
+    if total is None:
+      total = reported_total
+    if reported_offset != offset or reported_total != total or offset + len(page) > total:
+      raise IntegrationDataUnavailableError('UptimeRobot: inconsistent monitor pages')
     monitors.extend(page)
-    if len(monitors) >= int(pagination.get('total', len(monitors))):
+    if len(monitors) == total:
       return monitors
     if not page:
       raise IntegrationDataUnavailableError('UptimeRobot: incomplete monitor list')

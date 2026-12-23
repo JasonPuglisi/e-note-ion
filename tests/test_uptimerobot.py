@@ -350,3 +350,15 @@ def test_incomplete_pagination_is_not_reported_as_all_up(repeat: bool) -> None:
     with pytest.raises(IntegrationDataUnavailableError) as exc:
       uptimerobot.get_variables()
     assert not exc.value.expected
+
+
+@pytest.mark.parametrize('total', [3, 'invalid'])
+def test_inconsistent_monitor_total_stops_pagination(total: int | str) -> None:
+  first = _api_response([_monitor()])
+  first['pagination']['total'] = 2
+  second = _api_response([_monitor(id=2)])
+  second['pagination'].update(offset=1, total=total)
+  with patch.object(uptimerobot, 'fetch_with_retry', side_effect=[_mock_response(first), _mock_response(second)]):
+    with pytest.raises(IntegrationDataUnavailableError) as exc:
+      uptimerobot.get_variables()
+    assert not exc.value.expected
