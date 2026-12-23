@@ -1,7 +1,7 @@
 import json
 import logging
-import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
 from queue import Empty
 from typing import Any, Generator
@@ -1839,6 +1839,39 @@ def test_validate_startup_passes_with_valid_config(tmp_path: Path, monkeypatch: 
 # --- _do_hold tests ---
 
 
+class HoldClock:
+  """Advance the scheduler clock only when a real hold would block."""
+
+  def __init__(self) -> None:
+    self.now = 0.0
+    self.event: tuple[float, Callable[[], None]] | None = None
+
+  def schedule(self, delay: float, callback: Callable[[], None]) -> None:
+    self.event = self.now + delay, callback
+
+  def wait(self, timeout: float) -> bool:
+    if _mod._hold_interrupt.is_set():
+      return True
+    assert timeout > 0 and self.now < 60, 'hold failed to make progress or exit'
+    end = self.now + timeout
+    if self.event and self.event[0] <= end:
+      self.now, callback = self.event
+      self.event = None
+      callback()
+      if _mod._hold_interrupt.is_set():
+        return True
+    self.now = end
+    return False
+
+
+@pytest.fixture
+def hold_clock(monkeypatch: pytest.MonkeyPatch) -> HoldClock:
+  clock = HoldClock()
+  monkeypatch.setattr(time, 'monotonic', lambda: clock.now)
+  monkeypatch.setattr(_mod._hold_interrupt, 'wait', clock.wait)
+  return clock
+
+
 def _make_message(priority: int, hold: int = 120) -> _mod.QueuedMessage:
   return _mod.QueuedMessage(
     priority=priority,
@@ -1856,7 +1889,7 @@ def _enqueue_priority(priority: int) -> None:
   _mod._queue.put(_make_message(priority))
 
 
-def test_do_hold_runs_full_duration_no_queue(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_do_hold_runs_full_duration_no_queue(hold_clock: HoldClock) -> None:
   """Hold runs to completion when queue is empty."""
   message = _make_message(priority=4, hold=2)
   _mod._hold_interrupt.clear()
@@ -1865,7 +1898,7 @@ def test_do_hold_runs_full_duration_no_queue(monkeypatch: pytest.MonkeyPatch) ->
   assert time.monotonic() - start >= 1.9
 
 
-def test_do_hold_webhook_interrupt_exits_immediately(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_do_hold_webhook_interrupt_exits_immediately(hold_clock: HoldClock) -> None:
   """Webhook interrupt (_hold_interrupt set) exits before full hold."""
   message = _make_message(priority=4, hold=30)
   _mod._hold_interrupt.set()
@@ -1874,7 +1907,7 @@ def test_do_hold_webhook_interrupt_exits_immediately(monkeypatch: pytest.MonkeyP
   assert time.monotonic() - start < 5
 
 
-def test_do_hold_interrupts_after_min_hold(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_do_hold_interrupts_after_min_hold(hold_clock: HoldClock) -> None:
   """After min_hold, a High-priority queued item interrupts a low-priority hold."""
   message = _make_message(priority=4, hold=30)
   _mod._hold_interrupt.clear()
@@ -1885,7 +1918,7 @@ def test_do_hold_interrupts_after_min_hold(monkeypatch: pytest.MonkeyPatch) -> N
   assert elapsed < 10  # exited early, not the full 30s
 
 
-def test_do_hold_not_interrupted_before_min_hold(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_do_hold_not_interrupted_before_min_hold(hold_clock: HoldClock) -> None:
   """High-priority item in queue but min_hold not elapsed — hold runs to completion."""
   message = _make_message(priority=4, hold=2)
   _mod._hold_interrupt.clear()
@@ -1895,7 +1928,7 @@ def test_do_hold_not_interrupted_before_min_hold(monkeypatch: pytest.MonkeyPatch
   assert time.monotonic() - start >= 1.9  # ran the full hold
 
 
-def test_do_hold_no_interrupt_when_current_is_high_priority(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_do_hold_no_interrupt_when_current_is_high_priority(hold_clock: HoldClock) -> None:
   """High-priority current message is never interrupted even with a high-priority waiter."""
   message = _make_message(priority=8, hold=2)
   _mod._hold_interrupt.clear()
@@ -1905,7 +1938,7 @@ def test_do_hold_no_interrupt_when_current_is_high_priority(monkeypatch: pytest.
   assert time.monotonic() - start >= 1.9  # ran the full hold
 
 
-def test_do_hold_no_interrupt_when_queued_item_below_threshold(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_do_hold_no_interrupt_when_queued_item_below_threshold(hold_clock: HoldClock) -> None:
   """Queued item at priority 7 (Elevated) does not interrupt a low-priority hold."""
   message = _make_message(priority=4, hold=2)
   _mod._hold_interrupt.clear()
@@ -1915,7 +1948,7 @@ def test_do_hold_no_interrupt_when_queued_item_below_threshold(monkeypatch: pyte
   assert time.monotonic() - start >= 1.9  # ran the full hold
 
 
-def test_do_hold_calls_refresh_fn_at_interval() -> None:
+def test_do_hold_calls_refresh_fn_at_interval(hold_clock: HoldClock) -> None:
   """refresh_fn is called at least once when refresh_interval elapses during hold."""
   calls: list[None] = []
   message = _make_message(priority=4, hold=2)
@@ -1924,7 +1957,7 @@ def test_do_hold_calls_refresh_fn_at_interval() -> None:
   assert len(calls) >= 1
 
 
-def test_do_hold_refresh_fn_exception_does_not_abort_hold() -> None:
+def test_do_hold_refresh_fn_exception_does_not_abort_hold(hold_clock: HoldClock) -> None:
   """Errors from refresh_fn are logged but the hold still runs to completion."""
 
   def _bad_refresh() -> None:
@@ -1937,7 +1970,7 @@ def test_do_hold_refresh_fn_exception_does_not_abort_hold() -> None:
   assert time.monotonic() - start >= 1.9  # hold completed despite the error
 
 
-def test_do_hold_no_refresh_fn_is_noop() -> None:
+def test_do_hold_no_refresh_fn_is_noop(hold_clock: HoldClock) -> None:
   """Passing no refresh_fn behaves identically to the old signature."""
   message = _make_message(priority=4, hold=2)
   _mod._hold_interrupt.clear()
@@ -2263,24 +2296,22 @@ def _make_indefinite_message(hold: int = 30) -> _mod.QueuedMessage:
   )
 
 
-def test_do_hold_indefinite_does_not_exit_on_time() -> None:
+def test_do_hold_indefinite_does_not_exit_on_time(hold_clock: HoldClock) -> None:
   """Indefinite hold does not exit at the hold boundary — only on interrupt."""
   message = _make_indefinite_message(hold=1)
   _mod._hold_interrupt.clear()
   # Fire interrupt after 2s (> 1s hold boundary)
-  t = threading.Timer(2.0, _mod._hold_interrupt.set)
-  t.start()
+  hold_clock.schedule(2.0, _mod._hold_interrupt.set)
   try:
     start = time.monotonic()
     _mod._do_hold(message, min_hold=0)
     elapsed = time.monotonic() - start
     assert elapsed >= 1.9, f'Expected ≥1.9s elapsed, got {elapsed:.2f}s'
   finally:
-    t.cancel()
     _mod._hold_interrupt.clear()
 
 
-def test_do_hold_indefinite_exits_on_webhook_interrupt() -> None:
+def test_do_hold_indefinite_exits_on_webhook_interrupt(hold_clock: HoldClock) -> None:
   """Indefinite hold exits promptly when _hold_interrupt is set."""
   message = _make_indefinite_message(hold=30)
   _mod._hold_interrupt.set()
@@ -2289,7 +2320,7 @@ def test_do_hold_indefinite_exits_on_webhook_interrupt() -> None:
   assert time.monotonic() - start < 5
 
 
-def test_do_hold_indefinite_exits_on_priority_interrupt() -> None:
+def test_do_hold_indefinite_exits_on_priority_interrupt(hold_clock: HoldClock) -> None:
   """Indefinite hold at low priority exits after min_hold when high-priority item enqueued."""
   message = _make_indefinite_message(hold=30)
   _mod._hold_interrupt.clear()
@@ -2300,7 +2331,7 @@ def test_do_hold_indefinite_exits_on_priority_interrupt() -> None:
   assert elapsed < 10, f'Expected early exit, got {elapsed:.2f}s'
 
 
-def test_do_hold_non_indefinite_unchanged() -> None:
+def test_do_hold_non_indefinite_unchanged(hold_clock: HoldClock) -> None:
   """Timed (non-indefinite) hold still exits at its hold duration."""
   message = _make_message(priority=4, hold=2)
   _mod._hold_interrupt.clear()
@@ -2309,7 +2340,7 @@ def test_do_hold_non_indefinite_unchanged() -> None:
   assert time.monotonic() - start >= 1.9
 
 
-def test_do_hold_quiet_to_wake_sends_virtual_state() -> None:
+def test_do_hold_quiet_to_wake_sends_virtual_state(hold_clock: HoldClock) -> None:
   """When quiet mode deactivates during a hold, virtual state is sent to
   the board immediately without breaking the hold."""
   import quiet as quiet_mod
@@ -2321,8 +2352,7 @@ def test_do_hold_quiet_to_wake_sends_virtual_state() -> None:
   _mod._hold_interrupt.clear()
 
   # Deactivate quiet after 1s so the hold detects the transition mid-hold
-  t = threading.Timer(1.0, lambda: setattr(quiet_mod, '_active', False))
-  t.start()
+  hold_clock.schedule(1.0, lambda: setattr(quiet_mod, '_active', False))
   try:
     with patch('integrations.vestaboard.set_state_raw') as mock_raw:
       start = time.monotonic()
@@ -2335,7 +2365,6 @@ def test_do_hold_quiet_to_wake_sends_virtual_state() -> None:
     # Virtual state was consumed
     assert quiet_mod.get_virtual_state() is None
   finally:
-    t.cancel()
     quiet_mod._active = False
     quiet_mod._virtual_state = None
 
@@ -2635,7 +2664,7 @@ def test_worker_wake_no_virtual_state_is_noop() -> None:
 # --- public mode: clear private content on activation ---
 
 
-def test_do_hold_breaks_on_public_activation_with_private_content() -> None:
+def test_do_hold_breaks_on_public_activation_with_private_content(hold_clock: HoldClock) -> None:
   """Public mode activation while board shows private content exits the hold early."""
   import public as public_mod
 
@@ -2644,20 +2673,18 @@ def test_do_hold_breaks_on_public_activation_with_private_content() -> None:
   _mod._board_showing_private = True
   public_mod._changed.clear()
 
-  t = threading.Timer(1.0, public_mod._changed.set)
-  t.start()
+  hold_clock.schedule(1.0, public_mod._changed.set)
   try:
     start = time.monotonic()
     _mod._do_hold(message, min_hold=0)
     elapsed = time.monotonic() - start
     assert elapsed < 5, f'Expected early exit, got {elapsed:.2f}s'
   finally:
-    t.cancel()
     _mod._board_showing_private = True
     public_mod._changed.clear()
 
 
-def test_do_hold_ignores_public_activation_with_non_private_content() -> None:
+def test_do_hold_ignores_public_activation_with_non_private_content(hold_clock: HoldClock) -> None:
   """Public mode activation while board shows non-private content does not break the hold."""
   import public as public_mod
 
@@ -2666,15 +2693,13 @@ def test_do_hold_ignores_public_activation_with_non_private_content() -> None:
   _mod._board_showing_private = False
   public_mod._changed.clear()
 
-  t = threading.Timer(1.0, public_mod._changed.set)
-  t.start()
+  hold_clock.schedule(1.0, public_mod._changed.set)
   try:
     start = time.monotonic()
     _mod._do_hold(message, min_hold=0)
     elapsed = time.monotonic() - start
     assert elapsed >= 2.5, f'Expected full hold, got {elapsed:.2f}s'
   finally:
-    t.cancel()
     _mod._board_showing_private = True
     public_mod._changed.clear()
 

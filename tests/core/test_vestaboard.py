@@ -613,7 +613,10 @@ def test_set_state_propagates_http_error(monkeypatch: pytest.MonkeyPatch) -> Non
   mock_resp.status_code = 500
   mock_resp.reason = 'Internal Server Error'
   mock_resp.raise_for_status.side_effect = requests.HTTPError(response=mock_resp)
-  with patch('integrations.vestaboard.requests.post', return_value=mock_resp):
+  with (
+    patch('integrations.vestaboard.requests.post', return_value=mock_resp),
+    patch('integrations.vestaboard.time.sleep'),
+  ):
     with pytest.raises(requests.HTTPError, match='Vestaboard API error: 500'):
       vb.set_state([{'format': ['HELLO']}], {})
 
@@ -626,7 +629,10 @@ def test_set_state_http_error_does_not_leak_api_key(monkeypatch: pytest.MonkeyPa
   mock_resp.status_code = 500
   mock_resp.reason = 'Internal Server Error'
   mock_resp.raise_for_status.side_effect = requests.HTTPError(response=mock_resp)
-  with patch('integrations.vestaboard.requests.post', return_value=mock_resp):
+  with (
+    patch('integrations.vestaboard.requests.post', return_value=mock_resp),
+    patch('integrations.vestaboard.time.sleep'),
+  ):
     with pytest.raises(requests.HTTPError) as exc_info:
       vb.set_state([{'format': ['HELLO']}], {})
   assert 'sentinel-key' not in str(exc_info.value)
