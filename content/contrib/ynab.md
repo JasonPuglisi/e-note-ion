@@ -34,8 +34,8 @@ The token can read and change your YNAB data, so keep `config.toml` private.
   debts. Whole dollars under $10,000, then shortened: `$50.5K`, `$1.2M`. It
   always uses `$`, whatever your currency.
 - **Change:** the total of all transactions since the same day last month, as a
-  percentage. It's `+$0` if net worth was zero then, and has the wrong sign if it
-  was below zero.
+  percentage of the absolute value of your net worth then. If you started at zero,
+  the card shows `+$0` or `-$0` according to the direction of the change.
 
 If YNAB can't be reached, the last result is used for up to 24 hours.
 
@@ -51,6 +51,5 @@ minutes. YNAB allows 200 requests an hour, and each run uses two or three.
 
 ## Keeping data current
 
-The integration uses the `/v1/budgets` endpoints. They still work, but
-[YNAB's API docs](https://api.ynab.com/) now cover only `/v1/plans`. If requests
-start failing, switch to those in `integrations/ynab.py`.
+The integration uses [YNAB's plans API](https://api.ynab.com/). Your existing
+`budget_id` setting still selects the same plan.
