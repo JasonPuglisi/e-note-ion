@@ -16,9 +16,11 @@ bind = "0.0.0.0"
 # port = 8080
 ```
 
-The listener runs whenever a `[webhook]` section exists. If you copied
-`config.example.toml`, it's already there. To turn it off, delete the section and
-any `[webhook.credentials.…]` sections under it.
+If you copied `config.example.toml`, uncomment its `[webhook]` line instead
+of adding a second section. New copies leave the listener off by default.
+Existing configurations still run the listener whenever `[webhook]` exists.
+To turn it off, remove that section and any `[webhook.credentials.…]` sections
+under it, then restart.
 
 Without `bind`, only the machine running the app can connect. In Docker that
 means only the container itself, so you need `0.0.0.0` unless a proxy shares the

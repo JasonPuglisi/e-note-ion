@@ -11,6 +11,13 @@ def _write_config(tmp_path: Path, content: str) -> None:
   (tmp_path / 'config.toml').write_text(content)
 
 
+def test_example_only_enables_listener_when_webhook_uncommented() -> None:
+  example = (Path(__file__).resolve().parents[1] / 'config.example.toml').read_text()
+  assert 'webhook' not in tomllib.loads(example)
+  enabled = example.replace('\n# [webhook]\n', '\n[webhook]\n')
+  assert tomllib.loads(enabled)['webhook'] == {}
+
+
 # --- load_config ---
 
 
