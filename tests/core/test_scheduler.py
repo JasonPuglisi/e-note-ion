@@ -2365,19 +2365,23 @@ def _make_indefinite_message(hold: int = 30) -> _mod.QueuedMessage:
   )
 
 
-def test_do_hold_indefinite_does_not_exit_on_time(hold_clock: HoldClock) -> None:
-  """Indefinite hold does not exit at the hold boundary — only on interrupt."""
-  message = _make_indefinite_message(hold=1)
+def test_do_hold_plex_deadline_restarts_after_interrupt(
+  hold_clock: HoldClock, caplog: pytest.LogCaptureFixture
+) -> None:
+  message = _make_indefinite_message(hold=3)
+  message.name = 'webhook.plex'
+  message.priority = 8
   _mod._hold_interrupt.clear()
-  # Fire interrupt after 2s (> 1s hold boundary)
-  hold_clock.schedule(2.0, _mod._hold_interrupt.set)
-  try:
-    start = time.monotonic()
+  hold_clock.schedule(1.0, _mod._hold_interrupt.set)
+  start = time.monotonic()
+  with caplog.at_level('INFO'):
     _mod._do_hold(message, min_hold=0)
-    elapsed = time.monotonic() - start
-    assert elapsed >= 1.9, f'Expected ≥1.9s elapsed, got {elapsed:.2f}s'
-  finally:
-    _mod._hold_interrupt.clear()
+    assert time.monotonic() - start == pytest.approx(1.0)
+    assert 'hold limit' not in caplog.text
+    # A new event gets its full hold, even when its content is unchanged.
+    _mod._do_hold(message, min_hold=0)
+    assert time.monotonic() - start == pytest.approx(4.0)
+    assert 'webhook.plex reached its 3s hold limit' in caplog.text
 
 
 def test_do_hold_indefinite_exits_on_webhook_interrupt(hold_clock: HoldClock) -> None:
@@ -2525,7 +2529,7 @@ def test_known_integrations_covers_all_integration_modules() -> None:
   from pathlib import Path
 
   integrations_dir = Path(importlib.import_module('integrations').__file__).parent  # type: ignore[arg-type]
-  _util_modules = {'__init__', 'vestaboard', 'http', 'color', 'google', 'media', 'tmdb', 'calendar_schedule'}
+  _util_modules = {'__init__', 'vestaboard', 'http', 'color', 'google', 'oauth', 'media', 'tmdb', 'calendar_schedule'}
   modules = {p.stem for p in integrations_dir.glob('*.py') if p.stem not in _util_modules}
   missing = modules - _mod._KNOWN_INTEGRATIONS
   assert not missing, f'Integrations missing from _KNOWN_INTEGRATIONS: {missing}'

@@ -41,9 +41,11 @@ def _mock_config(monkeypatch: pytest.MonkeyPatch) -> Generator[None, None, None]
 
 @pytest.fixture(autouse=True)
 def _reset_state() -> Generator[None, None, None]:
+  youtube._rss_cursor = 0
   youtube._sub_cache = None
   youtube._vars_cache = None
   yield
+  youtube._rss_cursor = 0
   youtube._sub_cache = None
   youtube._vars_cache = None
 
@@ -155,8 +157,9 @@ def test_fetch_rss_handles_malformed_xml() -> None:
   resp.status_code = 200
   resp.text = '<not valid xml'
   with patch('integrations.youtube.fetch_with_retry', return_value=resp):
-    ids = youtube._fetch_rss_video_ids(['UC_ch1'])
-  assert ids == []
+    with pytest.raises(IntegrationDataUnavailableError) as exc:
+      youtube._fetch_rss_video_ids(['UC_ch1'])
+  assert not exc.value.expected
 
 
 def test_fetch_rss_empty_feed() -> None:
@@ -412,3 +415,32 @@ def test_get_variables_api_failure_uses_cache() -> None:
   with patch('integrations.youtube.fetch_with_retry', side_effect=mock_fetch):
     result = youtube.get_variables()
   assert result['channel'] == [['CACHED CHANNEL']]
+
+
+def test_failed_rss_batch_stops_early_and_reports_failure() -> None:
+  with (
+    patch.object(youtube, '_get_subscriptions', return_value=[str(i) for i in range(200)]),
+    patch.object(youtube, 'fetch_with_retry', side_effect=requests.Timeout) as fetch,
+    patch('time.sleep'),
+  ):
+    with pytest.raises(IntegrationDataUnavailableError) as exc:
+      youtube.get_variables()
+    assert not exc.value.expected
+    assert fetch.call_count == 3
+    assert fetch.call_args.kwargs['retries'] == 1
+    youtube._vars_cache = youtube.CacheEntry({'channel': [['CACHED']]})
+    assert youtube.get_variables() == youtube._vars_cache.value
+    assert fetch.call_args_list[3].kwargs['params']['channel_id'] == '3'
+
+
+def test_rss_deadline_limits_request_and_preserves_partial_results() -> None:
+  response = MagicMock(status_code=200, text=_RSS_XML)
+  with (
+    patch.object(youtube, 'fetch_with_retry', return_value=response) as fetch,
+    patch('time.monotonic', side_effect=[0, 0, 29, 29.25, 30]),
+    patch('time.sleep'),
+  ):
+    assert youtube._fetch_rss_video_ids(['a', 'b', 'c']) == ['vid_001', 'vid_002']
+    assert fetch.call_count == 2
+    assert fetch.call_args.kwargs['timeout'] == 0.75
+    assert youtube._rss_cursor == 2

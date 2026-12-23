@@ -150,7 +150,7 @@ class QueuedMessage:
   data: dict[str, Any]
   hold: int  # seconds message must stay on display
   timeout: int  # seconds message can wait in queue before being discarded
-  indefinite: bool = False  # if True, hold runs until explicitly interrupted
+  indefinite: bool = False  # event-driven hold with a hard deadline
   supersede_tag: str = ''  # if non-empty, enqueue() removes earlier same-tagged messages first
   interrupt: bool = False  # if True, post-set_state re-fire block will re-arm _hold_interrupt to break the new hold
 
@@ -167,8 +167,8 @@ class WebhookMessage:
   # Returned by an integration's handle_webhook() to enqueue a display message
   # triggered by an external HTTP POST. Set interrupt=True to cut the current
   # hold short so this message is shown immediately. Set indefinite=True to
-  # hold until an explicit interrupt (e.g. a stop event) rather than timing
-  # out at hold seconds. Set interrupt_only=True (e.g. for stop events) to
+  # expect an explicit interrupt (e.g. a stop event) and log if hold seconds
+  # elapse without one. Set interrupt_only=True (e.g. for stop events) to
   # fire _hold_interrupt without enqueueing a new message.
   data: dict[str, Any]
   priority: int
@@ -333,7 +333,7 @@ def _discard_is_expected(priority: int) -> bool:
   system working: the board is already showing something more important, and
   the stale message is correctly dropped rather than displayed late.
 
-  The case that motivated this is Plex. webhook.plex holds indefinitely while
+  The case that motivated this is Plex. webhook.plex holds for up to four hours while
   media plays, and contrib.trakt.watching fires every 3 minutes with a 120s
   timeout, so a two-hour film produced roughly forty identical warnings
   describing correct behaviour. (#600)
@@ -396,10 +396,12 @@ def _do_hold(
   while True:
     elapsed = time.monotonic() - hold_start
     remaining = message.hold - elapsed
-    if remaining <= 0 and not message.indefinite:
+    if remaining <= 0:
+      if message.indefinite:
+        logger.info('[hold] %s reached its %ds hold limit without an interrupt', message.name, message.hold)
       break
 
-    next_wake = _HOLD_POLL_INTERVAL if message.indefinite else min(_HOLD_POLL_INTERVAL, remaining)
+    next_wake = min(_HOLD_POLL_INTERVAL, remaining)
     if refresh_fn and refresh_interval:
       time_until_refresh = refresh_interval - (time.monotonic() - last_refresh)
       next_wake = min(next_wake, max(0.0, time_until_refresh))
@@ -575,7 +577,7 @@ def _delivery_loop() -> None:
       continue
 
     scheduled = datetime.fromtimestamp(time.time() - (time.monotonic() - message.scheduled_at))
-    hold_desc = f'{message.hold}s (indefinite)' if message.indefinite else f'{message.hold}s'
+    hold_desc = f'{message.hold}s (maximum)' if message.indefinite else f'{message.hold}s'
     quiet_tag = ' [quiet]' if _quiet_mod.is_quiet() else ''
     logger.info(
       'Sending %s%s | scheduled: %s | priority: %d | hold: %s',

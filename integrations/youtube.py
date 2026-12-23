@@ -39,8 +39,10 @@ _SUB_CACHE_TTL = 21600  # 6 hours
 _vars_cache: CacheEntry | None = None
 _VARS_CACHE_TTL = 3600  # 1 hour
 
-# YouTube RSS returns 404 under rate limiting — retry alongside the default 5xx.
-_RSS_RETRY_STATUSES = frozenset({404})
+_RSS_BUDGET = 30.0
+_RSS_FAILURE_LIMIT = 3
+# Resume at the first unvisited subscription on the next poll.
+_rss_cursor = 0
 
 
 def preflight() -> None:
@@ -129,45 +131,56 @@ def _fetch_rss_video_ids(channel_ids: list[str]) -> list[str]:
   Each channel has a public Atom feed at /feeds/videos.xml?channel_id=...
   Returns a deduplicated list of video IDs from recent entries.
 
-  YouTube rate-limits rapid RSS requests, returning 404 or 500 for bursts.
-  We pass retry_on={404} to fetch_with_retry so both 404 and 5xx are retried
-  with backoff, and add a brief inter-channel delay to avoid triggering limits.
+  Bound the whole batch rather than retrying every failing subscription.
   """
+  global _rss_cursor
+  if not channel_ids:
+    return []
   video_ids: list[str] = []
   seen: set[str] = set()
+  deadline = time.monotonic() + _RSS_BUDGET
+  successes = failures = 0
 
-  for i, channel_id in enumerate(channel_ids):
+  for i in range(len(channel_ids)):
+    remaining = deadline - time.monotonic()
+    if remaining <= 0 or failures >= _RSS_FAILURE_LIMIT:
+      break
     if i > 0:
-      time.sleep(0.25)
-
+      time.sleep(min(0.25, remaining))
+      remaining = deadline - time.monotonic()
+      if remaining <= 0:
+        break
+    channel_id = channel_ids[_rss_cursor % len(channel_ids)]
+    _rss_cursor = (_rss_cursor + 1) % len(channel_ids)
     try:
       r = fetch_with_retry(
         'GET',
         _YOUTUBE_RSS_BASE,
         params={'channel_id': channel_id},
         headers={'User-Agent': user_agent()},
-        timeout=10,
-        retry_on=_RSS_RETRY_STATUSES,
+        timeout=min(10.0, remaining),
+        retries=1,
       )
       if r.status_code != 200:
-        logger.debug('YouTube: RSS feed for %s returned %d — skipping', channel_id, r.status_code)
-        continue
-    except requests.RequestException as e:
-      logger.debug('YouTube: RSS fetch failed for %s — %s', channel_id, e)
+        raise requests.HTTPError(f'HTTP {r.status_code}')
+      root = ET.fromstring(r.text)  # nosec B314  # public YouTube Atom feed
+      if root.tag != f'{_ATOM_NS}feed':
+        raise ValueError('not an Atom feed')
+    except (requests.RequestException, ET.ParseError, ValueError) as e:
+      logger.debug('YouTube: RSS feed failed (%s)', type(e).__name__)
+      failures += 1
       continue
 
-    try:
-      root = ET.fromstring(r.text)  # nosec B314  # YouTube RSS is trusted
-    except ET.ParseError:
-      logger.debug('YouTube: malformed RSS for %s — skipping', channel_id)
-      continue
-
+    successes += 1
+    failures = 0
     for entry in root.findall(f'{_ATOM_NS}entry'):
       vid_el = entry.find(f'{_YT_NS}videoId')
       if vid_el is not None and vid_el.text and vid_el.text not in seen:
         seen.add(vid_el.text)
         video_ids.append(vid_el.text)
 
+  if successes == 0:
+    raise IntegrationDataUnavailableError('YouTube: no RSS feeds could be read')
   logger.debug('YouTube: found %d video IDs from RSS feeds', len(video_ids))
   return video_ids
 
@@ -236,7 +249,13 @@ def get_variables() -> dict[str, list[list[str]]]:
   if not channel_ids:
     raise IntegrationDataUnavailableError('YouTube: no subscriptions found', expected=True)
 
-  video_ids = _fetch_rss_video_ids(channel_ids)
+  try:
+    video_ids = _fetch_rss_video_ids(channel_ids)
+  except IntegrationDataUnavailableError:
+    if _vars_cache is not None and _vars_cache.is_valid(_VARS_CACHE_TTL):
+      logger.warning('YouTube: RSS feeds unavailable — using cached result')
+      return _vars_cache.value
+    raise
   if not video_ids:
     raise IntegrationDataUnavailableError('YouTube: no recent videos in RSS feeds', expected=True)
 

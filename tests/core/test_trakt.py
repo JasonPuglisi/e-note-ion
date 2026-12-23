@@ -17,7 +17,7 @@ from exceptions import IntegrationDataUnavailableError
 @pytest.fixture(autouse=True)
 def reset_trakt_state() -> None:
   """Reset module-level state between tests."""
-  trakt._auth_started = False
+  trakt._device_flow = trakt._oauth.DeviceFlow('trakt-auth')
   trakt._calendar_cache = None
   trakt._next_up_cache = None
   trakt._last_watching_vars = None
@@ -182,6 +182,7 @@ def test_preflight_refresh_failure_clears_tokens_and_triggers_reauth(
   mock_resp = MagicMock()
   mock_resp.status_code = 400
   mock_resp.reason = 'Bad Request'
+  mock_resp.json.return_value = {'error': 'invalid_grant'}
 
   with patch.object(trakt, '_refresh_token', side_effect=requests.HTTPError(response=mock_resp)):
     with patch.object(trakt, '_ensure_authenticated') as mock_auth:
@@ -284,7 +285,7 @@ def test_get_token_refresh_called_within_24h_window(tmp_path: Path, monkeypatch:
 def test_get_token_refresh_failure_clears_tokens_and_triggers_reauth(
   tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-  """HTTPError from _refresh_token clears tokens and starts re-auth."""
+  """An invalid grant clears tokens and starts re-auth."""
   cfg_file = tmp_path / 'config.toml'
   cfg_file.write_text(
     '[trakt]\n'
@@ -314,6 +315,7 @@ def test_get_token_refresh_failure_clears_tokens_and_triggers_reauth(
   mock_resp = MagicMock()
   mock_resp.status_code = 400
   mock_resp.reason = 'Bad Request'
+  mock_resp.json.return_value = {'error': 'invalid_grant'}
 
   with patch.object(trakt, '_refresh_token', side_effect=requests.HTTPError(response=mock_resp)):
     with patch.object(trakt, '_ensure_authenticated') as mock_auth:
@@ -358,6 +360,7 @@ def test_get_token_refresh_failure_raises_unavailable_not_http_error(
   mock_resp = MagicMock()
   mock_resp.status_code = 400
   mock_resp.reason = 'Bad Request'
+  mock_resp.json.return_value = {'error': 'invalid_grant'}
 
   with patch.object(trakt, '_refresh_token', side_effect=requests.HTTPError(response=mock_resp)):
     with patch.object(trakt, '_ensure_authenticated'):
@@ -409,6 +412,7 @@ def test_handle_api_401_refresh_failure_clears_tokens_and_triggers_reauth(
   mock_resp = MagicMock()
   mock_resp.status_code = 400
   mock_resp.reason = 'Bad Request'
+  mock_resp.json.return_value = {'error': 'invalid_grant'}
 
   with patch.object(trakt, '_refresh_token', side_effect=requests.HTTPError(response=mock_resp)):
     with patch.object(trakt, '_ensure_authenticated') as mock_auth:

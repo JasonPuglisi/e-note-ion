@@ -47,7 +47,6 @@ def _patch_config(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_get_variables_calendar_live(require_env: None, monkeypatch: pytest.MonkeyPatch) -> None:
   """get_variables_calendar() returns a valid variables dict from the live Trakt API."""
   _patch_config(monkeypatch)
-  trakt._auth_started = False
 
   try:
     result = trakt.get_variables_calendar()
@@ -69,7 +68,6 @@ def test_get_variables_calendar_live(require_env: None, monkeypatch: pytest.Monk
 def test_get_variables_watching_live(require_env: None, monkeypatch: pytest.MonkeyPatch) -> None:
   """get_variables_watching() returns valid vars or raises DataUnavailable — both are correct."""
   _patch_config(monkeypatch)
-  trakt._auth_started = False
 
   try:
     result = trakt.get_variables_watching()
@@ -85,7 +83,6 @@ def test_get_variables_watching_live(require_env: None, monkeypatch: pytest.Monk
 def test_get_variables_next_up_live(require_env: None, monkeypatch: pytest.MonkeyPatch) -> None:
   """get_variables_next_up() returns valid vars or raises DataUnavailable — both are correct."""
   _patch_config(monkeypatch)
-  trakt._auth_started = False
   trakt._next_up_cache = None
 
   try:

@@ -867,3 +867,83 @@ def test_birthdays_suppresses_self(monkeypatch: pytest.MonkeyPatch) -> None:
   lines = result['birthdays'][0]
   assert not any('ALEX' in line for line in lines)
   assert any('BLAKE' in line for line in lines)
+
+
+def test_bad_ics_page_is_not_cached_and_other_events_survive(ical_config_ics_two_urls: None) -> None:
+  from unittest.mock import Mock
+
+  good = _make_ics([_future_event('WORKING')])
+  with (
+    patch.object(calendar, 'fetch_with_retry', side_effect=[Mock(content=b'<html>Login</html>'), Mock(content=good)]),
+    patch.object(calendar, '_display_tz', return_value=_UTC),
+    patch.object(calendar, '_get_now', return_value=_FIXED_NOW),
+  ):
+    assert 'WORKING' in calendar.get_variables()['events'][0][0]
+  assert list(calendar._ics_cache) == ['https://example.com/cal2.ics']
+
+
+def test_bad_ics_page_preserves_last_good_copy(ical_config_ics: None) -> None:
+  from unittest.mock import Mock
+
+  url = 'https://example.com/cal.ics'
+  previous = (_make_ics([_future_event('CACHED')]), time.monotonic() - 99999)
+  calendar._ics_cache[url] = previous
+  with patch.object(calendar, 'fetch_with_retry', return_value=Mock(content=b'<html>Login</html>')):
+    assert calendar._fetch_ics_bytes(url) == previous[0]
+  assert calendar._ics_cache[url] == previous
+
+
+@pytest.mark.parametrize('ics_ok', [True, False])
+def test_caldav_401_does_not_hide_good_feeds_or_report_failure_as_empty(
+  ical_config_ics: None, ics_ok: bool, caplog: pytest.LogCaptureFixture
+) -> None:
+  import requests
+
+  import config as _config_mod
+
+  _config_mod._config['calendar'].update(caldav_url='https://example.com', username='user', password='dummy')
+  response = requests.Response()
+  response.status_code = 401
+  data = _make_ics([_future_event('WORKING')]) if ics_ok else b'<html>Not a calendar</html>'
+  with (
+    patch.object(calendar, '_fetch_ics_bytes', return_value=data),
+    patch.object(calendar, '_display_tz', return_value=_UTC),
+    patch.object(calendar, '_get_now', return_value=_FIXED_NOW),
+    patch.object(
+      calendar, '_get_caldav_calendars', side_effect=requests.HTTPError('private-response', response=response)
+    ),
+  ):
+    if ics_ok:
+      assert 'WORKING' in calendar.get_variables()['events'][0][0]
+    else:
+      with pytest.raises(IntegrationDataUnavailableError) as exc:
+        calendar.get_variables()
+      assert not exc.value.expected
+  assert 'CalDAV' in caplog.text
+  assert 'HTTP 401' in caplog.text
+  assert 'private-response' not in caplog.text
+
+
+def test_all_caldav_calendars_unreachable(monkeypatch: pytest.MonkeyPatch) -> None:
+  from unittest.mock import Mock
+
+  import config as _config_mod
+
+  monkeypatch.setattr(
+    _config_mod, '_config', {'calendar': {'caldav_url': 'https://example.com', 'username': 'u', 'password': 'p'}}
+  )
+  broken = Mock()
+  broken.search.side_effect = TimeoutError
+  with patch.object(calendar, '_get_caldav_calendars', return_value=[(broken, None)]):
+    with pytest.raises(IntegrationDataUnavailableError) as exc:
+      calendar.get_variables()
+    assert not exc.value.expected
+
+
+def test_empty_feed_is_still_successful_when_another_fails(ical_config_ics_two_urls: None) -> None:
+  with (
+    patch.object(calendar, '_fetch_ics_bytes', side_effect=[_make_ics([]), b'<html>Login</html>']),
+    pytest.raises(IntegrationDataUnavailableError) as exc,
+  ):
+    calendar.get_variables()
+  assert exc.value.expected

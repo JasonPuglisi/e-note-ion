@@ -5,7 +5,7 @@
 # Authentication uses the OAuth device code flow (no browser redirect). On
 # first use, the scheduler prints a short code and URL to stdout; the user
 # visits the URL, enters the code, and tokens are written to config.toml.
-# Access tokens expire every ~90 days; refresh happens automatically 24 hours
+# Refresh starts automatically 24 hours
 # before expiry, rotating the refresh token as required by Trakt's API.
 #
 # Required config.toml keys ([trakt]):
@@ -29,6 +29,7 @@ from typing import Any
 import requests
 
 import integrations.media as _media
+import integrations.oauth as _oauth
 import integrations.vestaboard as _vb
 from exceptions import IntegrationDataUnavailableError
 from integrations.http import CacheEntry, fetch_with_retry, user_agent
@@ -38,8 +39,7 @@ logger = logging.getLogger(__name__)
 _TRAKT_API_BASE = 'https://api.trakt.tv'
 
 # Prevents multiple concurrent auth background threads.
-_auth_started = False
-_auth_lock = threading.Lock()
+_device_flow = _oauth.DeviceFlow('trakt-auth')
 
 # Last successfully fetched watching state; used to emit a stopped indicator
 # when a subsequent poll returns 204 (nothing playing).
@@ -76,10 +76,8 @@ _NEXT_UP_MAX_SHOWS = 5
 
 def _store_tokens(tokens: dict) -> None:
   """Write access_token, refresh_token, and expires_at to config.toml."""
-  import config as _config_mod
-
   expires_at = int(time.time()) + tokens.get('expires_in', 7776000)
-  _config_mod.write_config_section(
+  _oauth.store(
     'trakt.auth',
     {
       'access_token': tokens['access_token'],
@@ -113,23 +111,21 @@ def _refresh_token() -> None:
   try:
     r.raise_for_status()
   except requests.HTTPError:
-    raise requests.HTTPError(f'Trakt token refresh failed: {r.status_code} {r.reason}') from None
+    raise requests.HTTPError(f'Trakt token refresh failed: {r.status_code}', response=r) from None
   _store_tokens(r.json())
   logger.debug('Trakt: token refreshed successfully')
 
 
 def _clear_tokens() -> None:
   """Clear stored tokens from config (in-memory and on disk)."""
-  import config as _config_mod
-
-  _config_mod.write_config_section('trakt.auth', {'access_token': '', 'refresh_token': '', 'expires_at': ''})  # nosec B105  # empty strings intentionally clear stored tokens
+  _oauth.store('trakt.auth', {'access_token': '', 'refresh_token': '', 'expires_at': ''})  # nosec B105  # empty strings intentionally clear stored tokens
 
 
 def _get_token() -> str:
   """Return a valid Trakt access token, refreshing if within 24 hours of expiry.
 
   Raises IntegrationDataUnavailableError if auth is pending (no tokens yet) or
-  if a token refresh fails (tokens cleared; re-auth flow started).
+  if a token refresh fails. Only an invalid grant resets the login.
   """
   import config as _config_mod
 
@@ -148,19 +144,7 @@ def _get_token() -> str:
       secs_remaining = expires_at - time.time()
       if secs_remaining < 86400:
         logger.debug('Trakt: access token expires in %.0fs — triggering refresh', secs_remaining)
-        try:
-          _refresh_token()
-        except requests.HTTPError as e:
-          logger.warning(
-            'Trakt: token refresh failed (%s) — clearing tokens and re-starting '
-            'auth flow. Check logs for the new device code and URL.',
-            e,
-          )
-          _clear_tokens()
-          _ensure_authenticated()
-          raise IntegrationDataUnavailableError(
-            'Trakt auth pending — token refresh failed, re-authentication required'
-          ) from None
+        _oauth.refresh('Trakt', _refresh_token, _clear_tokens, _ensure_authenticated)
         access_token = _config_mod.get_optional('trakt.auth', 'access_token')
 
   return access_token
@@ -206,13 +190,7 @@ def _handle_api_401() -> str:
         raise IntegrationDataUnavailableError('Trakt: transient 401 — token still valid, skipping refresh')
 
   logger.warning('Trakt: received 401 with expired/near-expiry token — attempting refresh')
-  try:
-    _refresh_token()
-  except requests.HTTPError as e:
-    logger.warning('Trakt: token refresh after 401 failed (%s) — clearing tokens and re-starting auth flow', e)
-    _clear_tokens()
-    _ensure_authenticated()
-    raise IntegrationDataUnavailableError('Trakt auth pending — token invalid, re-authentication required') from None
+  _oauth.refresh('Trakt', _refresh_token, _clear_tokens, _ensure_authenticated)
   new_token = _config_mod.get_optional('trakt.auth', 'access_token')
   if not new_token:
     raise IntegrationDataUnavailableError('Trakt auth pending — token unavailable after refresh')
@@ -261,66 +239,36 @@ def _run_auth_flow() -> None:
       )
       if r.status_code == 200:
         _store_tokens(r.json())
-        logger.info('Trakt auth successful. Tokens saved to config.toml.')
+        logger.info('Trakt auth successful.')
         return
       elif r.status_code == 400:
         logger.debug('Trakt: auth pending — waiting for user approval (poll_interval=%ds)', poll_interval)
         continue  # pending — user hasn't approved yet
       elif r.status_code == 410:
-        logger.error('Trakt auth code expired — restart the container to try again.')
+        logger.error('Trakt auth code expired. Sign-in can retry on the next poll after a minute.')
         return
       elif r.status_code == 418:
-        logger.error('Trakt auth denied — restart the container to try again.')
+        logger.error('Trakt auth denied. Sign-in can retry on the next poll after a minute.')
         return
       elif r.status_code == 429:
         poll_interval = poll_interval * 2  # back off on rate limit
         logger.debug('Trakt: auth rate-limited — backing off to %ds', poll_interval)
 
-    logger.error('Trakt auth timed out — restart the container to try again.')
+    logger.error('Trakt auth timed out. Sign-in can retry on the next poll after a minute.')
   except Exception as e:  # noqa: BLE001
-    logger.error('Error during Trakt auth: %s', e)
+    logger.error('Error during Trakt auth: %s', type(e).__name__)
 
 
 def preflight() -> None:
-  """Called at startup. Initiates the auth flow if tokens are absent.
-
-  Proactively refreshes near-expiry tokens before any poll fires, so a brief
-  scheduler restart near the expiry window doesn't cause the token to lapse.
-  """
-  import config as _config_mod
-
-  access_token = _config_mod.get_optional('trakt.auth', 'access_token')
-  if not access_token:
-    _ensure_authenticated()
-    return
-
-  expires_at_str = _config_mod.get_optional('trakt.auth', 'expires_at')
-  if expires_at_str:
-    try:
-      expires_at = int(expires_at_str)
-    except ValueError:
-      return
-    secs_remaining = expires_at - time.time()
-    if secs_remaining < 86400:
-      logger.info('Trakt: access token expires in %.0fs — refreshing at startup', secs_remaining)
-      try:
-        _refresh_token()
-      except requests.HTTPError as e:
-        logger.warning('Trakt: startup token refresh failed (%s) — clearing tokens', e)
-        _clear_tokens()
-        _ensure_authenticated()
+  """Use the same refresh and recovery rules at startup and while polling."""
+  try:
+    _get_token()
+  except IntegrationDataUnavailableError as e:
+    logger.warning('%s', e)
 
 
 def _ensure_authenticated() -> None:
-  """Start the auth background thread if not already started."""
-  global _auth_started
-  with _auth_lock:
-    if _auth_started:
-      logger.debug('Trakt: auth flow already in progress — not starting another')
-      return
-    _auth_started = True
-  logger.debug('Trakt: starting auth background thread')
-  threading.Thread(target=_run_auth_flow, daemon=True, name='trakt-auth').start()
+  _device_flow.start(_run_auth_flow)
 
 
 # --- Integration functions ---

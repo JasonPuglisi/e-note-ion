@@ -300,7 +300,7 @@ Avoid adding overnight templates unless something has to be ready by 07:00.
 | `*/5` 07–08 Mon–Fri | `bart.departures` | Logistics | 8 | 290 s | 60 s | Refresh 60 s; dominates weekday mornings |
 | `*/3` 07–23 daily | `trakt.watching` | Entertainment | 7 | 180 s | 120 s | Private; refresh 30 s; no-op when not watching |
 | `:45` at 12/20 | `youtube.live` | Entertainment | 4 | 300 s | 3600 s | Private; no-op when nothing live |
-| webhook only | `plex` (3 templates) | Entertainment | 8 | 14400 / 60 s | 30 s | Private; now playing and paused stay up until the next Plex event, whatever their hold; interrupts on state change |
+| webhook only | `plex` (3 templates) | Entertainment | 8 | 14400 / 60 s | 30 s | Private; now playing and paused stay up until the next Plex event or the hold limit; interrupts on state change |
 | webhook only | `message.notification` | Social | 8 | 120 s | 600 s | Private; replaces a hold below priority 8 after `min_hold`; waits for the rest |
 | webhook only | `notion.notification` | Social | 7 | 120 s | 120 s | Private; queues normally |
 | `*/5` daily | `uptimerobot.status` | Logistics | 8 | 300 s | 120 s | Private; refresh 60 s; no-op when all monitors up |
@@ -371,9 +371,10 @@ notifications, such as friend messages.
 waiting messages with the same tag. With an interrupt, it also ends the current
 one if it has that tag, even at priority 8 or higher.
 
-**`indefinite=True`** keeps the message up until an event replaces it, such as Plex
-playback until you pause. `hold` doesn't end it, so a lost stop event leaves it up
-until the next event or a restart.
+**`indefinite=True`** marks a message that usually ends with another event.
+If the event never arrives, the scheduler logs the timeout and releases the
+board after `hold` seconds. Each new Plex play, resume or pause starts a fresh
+hold of up to four hours by default.
 
 **Plex and friend messages.** Both are priority 8, so a friend message waits
 while Plex plays, and shows when playback pauses or stops. After 600 s it's
