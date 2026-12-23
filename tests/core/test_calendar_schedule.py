@@ -391,3 +391,15 @@ def test_caldav_cache_rechecks_boundaries_and_expires_at_midnight(monkeypatch: p
       cs._fetch_active_events(_NOW, _UTC)
       cs._fetch_active_events(_NOW + timedelta(days=1), _UTC)
       assert fetch.call_count == 3
+
+
+def test_failed_caldav_fetch_does_not_cache_an_empty_day(monkeypatch: pytest.MonkeyPatch) -> None:
+  import config as _config_mod
+  import integrations.calendar as _cal
+
+  monkeypatch.setattr(_config_mod, '_config', {'calendar': {'caldav_url': 'https://example.com/'}})
+  ev = _make_event(description='vestaboard:bart', start=_NOW, end=_NOW + timedelta(hours=1))
+  with patch.object(_cal, '_collect_candidates_caldav', side_effect=[TimeoutError(), [(ev, None, 0)]]) as fetch:
+    assert cs._fetch_active_events(_NOW, _UTC) == []
+    assert cs._fetch_active_events(_NOW + timedelta(minutes=1), _UTC) == [ev]
+    assert fetch.call_count == 2
