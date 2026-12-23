@@ -77,7 +77,12 @@ can't reach.
 Branches are `feat/`, `fix/` or `chore/` plus a short description. PRs are squash-merged, with a label: `enhancement`,
 `bug`, `chore`, `security` or `dependencies`. After merging, check the runs on `main` too: that's where releases happen.
 
-**Any `version` change that reaches `main` releases** to GitHub, Docker and PyPI. Bump it in `pyproject.toml`, with
+**A version bump on main releases after CI succeeds** on that exact commit. If publishing fails, rerun all jobs in
+that commit's Auto Release run. It reuses a matching GitHub release, retries the Docker build, and skips files
+already on PyPI. Rebuilding an older version leaves `latest` and the floating Docker tags alone. For a failed CI
+run, fix or retry CI first. A new commit with an unchanged version won't trigger another release.
+
+Bump the version in `pyproject.toml`, with
 `uv.lock`, in the same PR as the change:
 
 | Bump | For |
