@@ -688,19 +688,23 @@ def test_birthday_cache_ttl(monkeypatch: pytest.MonkeyPatch) -> None:
 
   # Stale cache — HTTP request should be made.
   fake_response = MagicMock()
+  fake_response.status_code = 207
   fake_response.content = (
     b'<?xml version="1.0"?>'
     b'<multistatus xmlns="DAV:" xmlns:card="urn:ietf:params:xml:ns:carddav">'
     b'<response><href>/ab/1.vcf</href>'
     b'<propstat><prop><card:address-data>'
-    b'FN:Adam Test\r\nBDAY:2000-01-15\r\n'
+    b'FN:Adam Test\r\nNICKNAME:Ace\r\nBDAY:2000-01-15\r\n'
     b'</card:address-data></prop>'
     b'<status>HTTP/1.1 200 OK</status></propstat></response>'
     b'</multistatus>'
   )
   monkeypatch.setattr(calendar, '_birthday_cache', (contacts, stale_time))
-  with patch('integrations.calendar.requests.request', return_value=fake_response):
-    calendar.get_variables_birthdays()
+  with patch('integrations.calendar.requests.request', side_effect=[calendar.requests.Timeout(), fake_response]) as req:
+    with patch('integrations.http.time.sleep'):
+      assert calendar.get_variables_birthdays() == {'birthdays': [['TODAY ACE']]}
+  assert req.call_count == 2
+  assert '<card:prop name="NICKNAME"/>' in req.call_args.kwargs['data']
 
 
 def test_parse_bday_formats() -> None:
@@ -759,10 +763,12 @@ def _patch_self_birthday(
   monkeypatch.setattr(calendar, '_get_now', lambda tz: _FIXED_NOW)
 
   propfind_resp = MagicMock()
+  propfind_resp.status_code = 207
   propfind_resp.content = _SELF_ME_CARD_PROPFIND_RESPONSE.encode()
   propfind_resp.raise_for_status = lambda: None
 
   vcard_resp = MagicMock()
+  vcard_resp.status_code = 200
   vcard_resp.text = vcard_text
   vcard_resp.raise_for_status = lambda: None
 
@@ -772,7 +778,6 @@ def _patch_self_birthday(
     return vcard_resp
 
   monkeypatch.setattr(calendar.requests, 'request', _mock_request)
-  monkeypatch.setattr(calendar.requests, 'get', lambda url, **kw: vcard_resp)
 
 
 def test_self_birthday_today(monkeypatch: pytest.MonkeyPatch) -> None:
