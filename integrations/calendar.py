@@ -50,7 +50,7 @@ from icalendar.cal import Component
 
 from exceptions import IntegrationDataUnavailableError
 from integrations.color import hex_to_color_tag
-from integrations.http import fetch_with_retry, redact
+from integrations.http import fetch_with_retry
 
 logger = logging.getLogger(__name__)
 
@@ -117,6 +117,13 @@ def _get_now(tz: Any) -> datetime:
 # ── ICS fetching and parsing ───────────────────────────────────────────────────
 
 
+def _source_error(error: Exception) -> str:
+  """Identify failures without printing response bodies or private feed URLs."""
+  if isinstance(error, requests.HTTPError) and error.response is not None:
+    return f'HTTP {error.response.status_code}'
+  return type(error).__name__
+
+
 def _fetch_ics_bytes(url: str) -> bytes:
   """Fetch raw ICS bytes from a URL, with per-URL caching.
 
@@ -129,24 +136,26 @@ def _fetch_ics_bytes(url: str) -> bytes:
     data, fetched_at = cached
     age = time.monotonic() - fetched_at
     if age <= _ICS_CACHE_TTL:
-      logger.debug('calendar: ICS cache hit for %r (%.0fs old)', url, age)
+      logger.debug('calendar: ICS cache hit (%.0fs old)', age)
       return data
 
   try:
     r = fetch_with_retry('GET', url, timeout=15)
     r.raise_for_status()
     data = r.content
+    # A login page may return 200. Never replace a good calendar with it.
+    if not isinstance(Calendar.from_ical(data), Calendar):
+      raise ValueError('Expected VCALENDAR')
     _ics_cache[url] = (data, time.monotonic())
-    logger.debug('calendar: fetched ICS from %r (%d bytes)', url, len(data))
+    logger.debug('calendar: fetched ICS (%d bytes)', len(data))
     return data
-  except requests.RequestException as e:
-    # The ICS URL is itself a bearer credential — a private iCloud or Google
-    # feed URL grants read access to the calendar. Never log it whole. (#591)
-    safe_url = redact(url)
+  except Exception as e:  # noqa: BLE001  # malformed feeds can raise parser-specific errors
+    # Parser errors may contain the raw feed, including private events.
+    reason = _source_error(e)
     if cached is not None:
-      logger.warning('calendar: fetch failed for %s, serving stale cache — %s', safe_url, redact(str(e)))
+      logger.warning('calendar: using last good ICS after %s', reason)
       return cached[0]
-    raise IntegrationDataUnavailableError(f'calendar: fetch failed for {safe_url} — {redact(str(e))}') from None
+    raise IntegrationDataUnavailableError(f'calendar: ICS fetch failed ({reason})') from None
 
 
 def _display_name(cal: Any) -> str:
@@ -297,6 +306,7 @@ def _collect_candidates_ics(
 
   candidates: list[tuple[Component, str | None, int]] = []
 
+  succeeded = False
   for i, url in enumerate(urls):
     configured_color: str | None = None
     if i < len(color_letters):
@@ -307,25 +317,22 @@ def _collect_candidates_ics(
 
     try:
       raw = _fetch_ics_bytes(url)
-    except IntegrationDataUnavailableError as e:
-      logger.warning('calendar: skipping URL %d — %s', i + 1, e)
-      continue
-
-    # icalendar 7.1 typed Component.from_ical as -> Component; for VCALENDAR
-    # data the runtime value is always a Calendar.
-    cal = cast(Calendar, Calendar.from_ical(raw))
-    auto_color = _ics_calendar_color(cal)
-    color_tag = configured_color or auto_color
-
-    try:
+      cal = cast(Calendar, Calendar.from_ical(raw))
+      color_tag = configured_color or _ics_calendar_color(cal)
       occurrences = recurring_ical_events.of(cal).between(window_start, window_end)
-    except Exception as e:  # noqa: BLE001
-      logger.warning('calendar: failed to expand events for URL %d — %s', i + 1, e)
+    except IntegrationDataUnavailableError as e:
+      logger.warning('calendar: skipping ICS feed %d (%s)', i + 1, e)
+      continue
+    except Exception as e:  # noqa: BLE001  # isolate each feed from parser and expansion failures
+      logger.warning('calendar: skipping ICS feed %d (%s)', i + 1, type(e).__name__)
       continue
 
+    succeeded = True
     for component in occurrences:
       candidates.append((component, color_tag, index_offset + i))
 
+  if not succeeded:
+    raise IntegrationDataUnavailableError('calendar: no ICS feeds could be read')
   return candidates
 
 
@@ -364,7 +371,7 @@ def _get_caldav_calendars(
     principal = client.principal()
     all_cals = principal.get_calendars()
   except Exception as e:  # noqa: BLE001
-    raise IntegrationDataUnavailableError(f'calendar: CalDAV connection failed — {e}') from None
+    raise IntegrationDataUnavailableError(f'calendar: CalDAV connection failed ({_source_error(e)})') from None
 
   result: list[tuple[Any, str | None]] = []
 
@@ -409,8 +416,7 @@ def _collect_candidates_caldav(
 
   Returns (component, color_tag, cal_index) tuples for events in today's
   window. Raises IntegrationDataUnavailableError on missing credentials or
-  connection failure. Returns an empty list if no calendars are found or
-  all calendars fail to fetch.
+  connection failure or failure to read any selected calendar.
   """
   caldav_url = cal_cfg.get('caldav_url', '')
   username = cal_cfg.get('username', '')
@@ -425,20 +431,20 @@ def _collect_candidates_caldav(
 
   calendars = _get_caldav_calendars(caldav_url, username, password, calendar_names)
   if not calendars:
-    logger.warning('calendar: no CalDAV calendars found')
-    return []
+    raise IntegrationDataUnavailableError('calendar: no CalDAV calendars found')
 
   window_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
   window_end = window_start + timedelta(days=1)
 
   candidates: list[tuple[Component, str | None, int]] = []
 
+  succeeded = False
   for i, (cal, color_tag) in enumerate(calendars):
     try:
       # Query the display day, keeping recurrence expansion below so each event is expanded once.
       events = cal.search(event=True, start=window_start, end=window_end, expand=False)
     except Exception as e:  # noqa: BLE001
-      logger.warning('calendar: failed to fetch events from CalDAV calendar %d — %s', i + 1, e)
+      logger.warning('calendar: failed to fetch CalDAV calendar %d (%s)', i + 1, _source_error(e))
       continue
 
     # Build a merged Calendar for client-side recurring event expansion.
@@ -454,12 +460,15 @@ def _collect_candidates_caldav(
     try:
       occurrences = recurring_ical_events.of(merged).between(window_start, window_end)
     except Exception as e:  # noqa: BLE001
-      logger.warning('calendar: failed to expand CalDAV events for calendar %d — %s', i + 1, e)
+      logger.warning('calendar: failed to expand CalDAV calendar %d (%s)', i + 1, type(e).__name__)
       continue
 
+    succeeded = True
     for component in occurrences:
       candidates.append((component, color_tag, index_offset + i))
 
+  if not succeeded:
+    raise IntegrationDataUnavailableError('calendar: no CalDAV calendars could be read')
   return candidates
 
 
@@ -830,12 +839,28 @@ def get_variables() -> dict[str, list[list[str]]]:
 
   candidates: list[tuple[Component, str | None, int]] = []
 
+  # An empty response proves the calendar was reachable. A failed request
+  # does not, even if the other sources also returned no events.
+  succeeded = False
   if has_ics:
-    candidates += _collect_candidates_ics(cal_cfg, now, tz_)
+    try:
+      candidates += _collect_candidates_ics(cal_cfg, now, tz_)
+      succeeded = True
+    except IntegrationDataUnavailableError as e:
+      logger.warning('%s', e)
 
   if has_caldav:
-    ics_count = len(cal_cfg.get('urls', []))
-    candidates += _collect_candidates_caldav(cal_cfg, now, tz_, index_offset=ics_count)
+    try:
+      ics_count = len(cal_cfg.get('urls', []))
+      candidates += _collect_candidates_caldav(cal_cfg, now, tz_, index_offset=ics_count)
+      succeeded = True
+    except IntegrationDataUnavailableError as e:
+      logger.warning('%s', e)
+    except Exception as e:  # noqa: BLE001  # discovery can raise errors specific to the CalDAV provider
+      logger.warning('calendar: skipping CalDAV (%s)', _source_error(e))
+
+  if not succeeded:
+    raise IntegrationDataUnavailableError('calendar: all calendar sources failed')
 
   lines = _sort_and_format(candidates, now, tz_)
 

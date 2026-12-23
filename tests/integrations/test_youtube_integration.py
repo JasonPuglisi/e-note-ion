@@ -7,7 +7,6 @@ Required env vars:
   GOOGLE_CLIENT_SECRET  — Google OAuth client secret
   GOOGLE_REFRESH_TOKEN  — refresh token (stable; does not rotate like Trakt)
 
-Unlike Trakt (whose access tokens last ~90 days and can be stored directly),
 Google access tokens expire after ~1 hour. Instead of storing a short-lived
 access token, we store the refresh token and obtain a fresh access token at
 test time. In Production mode (recommended), the refresh token does not expire
@@ -21,7 +20,6 @@ import pytest
 import requests
 
 import config as _config_mod
-import integrations.google as google
 import integrations.youtube as youtube
 from exceptions import IntegrationDataUnavailableError
 from integrations.http import user_agent
@@ -70,7 +68,6 @@ def _patch_config(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_get_variables_live(require_env: None, monkeypatch: pytest.MonkeyPatch) -> None:
   """get_variables() returns valid vars or raises DataUnavailable — both are correct."""
   _patch_config(monkeypatch)
-  google._auth_started = False
   youtube._sub_cache = None
   youtube._vars_cache = None
 

@@ -64,8 +64,8 @@ The square shows the state. The text is `NOW PLAYING` for all three.
 
 | Square | State | Stays up |
 |---|---|---|
-| `[G]` green | Playing or resumed | Until the next Plex event |
-| `[Y]` yellow | Paused | Until the next Plex event |
+| `[G]` green | Playing or resumed | Until the next Plex event or 4 hours |
+| `[Y]` yellow | Paused | Until the next Plex event or 4 hours |
 | `[R]` red | Stopped | 60 seconds |
 
 - **Episodes:** show on row 2, then season, episode and title. If the line is too
@@ -83,19 +83,17 @@ shows all of it, not just what you watch.
 
 | Template | Runs | Hold | Timeout | Priority | Public mode |
 |---|---|---|---|---|---|
-| `now_playing` | On play or resume | Until the next event | 30 s | 8 | Hidden |
-| `paused` | On pause | Until the next event | 30 s | 8 | Hidden |
+| `now_playing` | On play or resume | Up to 4 hours | 30 s | 8 | Hidden |
+| `paused` | On pause | Up to 4 hours | 30 s | 8 | Hidden |
 | `stopped` | On stop | 60 s | 30 s | 8 | Hidden |
 
 `timeout`, `priority` and `private` can be changed with a
-[schedule override](../README.md#schedule-overrides). `hold` works only for
-`stopped`.
+[schedule override](../README.md#schedule-overrides). Each template also accepts a `hold` override in seconds.
 
-- **Nothing else shows during playback**, including while paused. Messages from
+- **Plex holds the board until the next event or timeout**, including while paused. Messages from
   friends wait for the next pause or stop.
-- **There's no time limit.** If Plex never sends the stop event, for example
-  because the server went down, the card stays until the next Plex event, public
-  mode, or a restart.
+- **Each play, resume or pause starts a new hold.** If Plex misses the stop
+  event, the scheduler logs when the hold expires and lets other content run.
 - Playback replaces ordinary content right away, but waits for content at
   priority 8 or above, such as BART or an outage. If that takes more than 30
   seconds, the card is dropped, and pause and stop are ignored until the next

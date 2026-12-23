@@ -461,7 +461,12 @@ def write_config_section(section: str, values: Mapping[str, str | int | bool | l
 
     _atomic_write(''.join(lines))
 
-    # Update in-memory cache for dotted section names.
+    cache_section(section, values)
+
+
+def cache_section(section: str, values: Mapping[str, str | int | bool | list[str]]) -> None:
+  """Update the cached section without touching disk, including dotted sections."""
+  with _write_lock:
     parts = section.split('.')
     d = _config
     for part in parts[:-1]:

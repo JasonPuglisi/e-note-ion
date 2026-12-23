@@ -18,7 +18,7 @@
 set -uo pipefail
 
 # Shared modules used by other integrations — no per-name test by convention.
-SHARED_MODULES='__init__.py http.py media.py color.py tmdb.py google.py'
+SHARED_MODULES='__init__.py http.py media.py color.py tmdb.py google.py oauth.py'
 
 is_shared() {
   local name="$1"
