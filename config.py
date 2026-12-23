@@ -16,6 +16,7 @@ import tempfile
 import threading
 import tomllib
 from collections.abc import Mapping
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -247,6 +248,11 @@ def get_timezone() -> ZoneInfo | None:
       f'Unknown timezone {tz_name!r} in [scheduler].timezone — '
       'use an IANA name such as "America/Los_Angeles" or "Europe/London"'
     ) from None
+
+
+def today() -> date:
+  """Return the scheduler's calendar date, falling back to the host's local date."""
+  return datetime.now(get_timezone()).date()
 
 
 def get_optional_bool(section: str, key: str, default: bool = False) -> bool:

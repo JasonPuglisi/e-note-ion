@@ -917,6 +917,14 @@ _CALENDAR_RESPONSE_ALL_PAST = [
 ]
 
 
+def test_calendar_requests_scheduler_date(config_with_tokens: Path, sydney_midnight: None) -> None:
+  response = MagicMock(status_code=200)
+  response.json.return_value = _CALENDAR_RESPONSE
+  with patch('integrations.trakt.fetch_with_retry', return_value=response) as fetch:
+    trakt.get_variables_calendar()
+  assert '/calendars/my/shows/2026-09-21/' in fetch.call_args.args[1]
+
+
 def test_get_variables_calendar_returns_expected_vars(
   config_with_tokens: Path,
 ) -> None:

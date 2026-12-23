@@ -245,7 +245,9 @@ The section is `[<file>.schedules.<template>]`, using the content file's name:
 `birthdays.json` is `[birthdays.schedules.today]`, even though it uses the
 `calendar` integration. Anything you leave out keeps the JSON value.
 
-Webhook templates only use `hold`, `timeout`, `priority` and `private`.
+Webhook templates only use `hold`, `timeout`, `priority` and `private`. Setting
+`disabled = true` stops scheduled runs and logs a warning if the webhook
+remains active.
 
 Calendar events can also turn templates on and off. See
 `[scheduler.calendar_schedule]` in

@@ -364,7 +364,7 @@ def get_variables_last_dive() -> dict[str, list[list[str]]]:
   except ValueError:
     raise IntegrationDataUnavailableError(f'Dive conditions: last_dived_on {raw!r} is not a valid YYYY-MM-DD date')
 
-  today = datetime.now(timezone.utc).date()
+  today = _config_mod.today()
   days = max(0, (today - last_dive).days)
 
   if days == 0:

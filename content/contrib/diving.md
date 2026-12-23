@@ -114,7 +114,8 @@ The limits come from common recreational practice: 3 ft is a comfortable maximum
 for beginners, operators often cancel around 5 ft, and 20 kt is about where Small
 Craft Advisories start.
 
-**`last_dive`** shows `TODAY`, `1 DAY AGO` or `N DAYS AGO`, counted in UTC. Until
+**`last_dive`** shows `TODAY`, `1 DAY AGO` or `N DAYS AGO`, counted in
+`[scheduler].timezone` (system time if unset). Until
 a date is saved it's skipped, with a warning in the log each day; set
 `disabled = true` for it if you don't want the count.
 

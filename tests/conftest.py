@@ -9,6 +9,24 @@ import integrations.vestaboard as vestaboard
 import quiet as _quiet_mod
 
 
+@pytest.fixture
+def sydney_midnight(monkeypatch: pytest.MonkeyPatch) -> None:
+  """Freeze the host on Sep 20 UTC when the scheduler is already on Sep 21."""
+  from datetime import datetime, timezone
+  from zoneinfo import ZoneInfo
+
+  import config as _config_mod
+
+  class Clock(datetime):
+    @classmethod
+    def now(cls, tz=None):
+      instant = cls(2026, 9, 20, 14, 30, tzinfo=timezone.utc)
+      return instant.astimezone(tz) if tz else instant.replace(tzinfo=None)
+
+  monkeypatch.setattr(_config_mod, 'datetime', Clock)
+  monkeypatch.setattr(_config_mod, 'get_timezone', lambda: ZoneInfo('Australia/Sydney'))
+
+
 @pytest.fixture(autouse=True)
 def reset_vestaboard_model() -> Generator[None, None, None]:
   """Reset the active board model to NOTE before every test."""

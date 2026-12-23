@@ -79,97 +79,20 @@ def test_detail_out_for_delivery() -> None:
   assert pc._detail_line(4, '2026-03-18') == 'DELIVERING'
 
 
-def test_detail_today(monkeypatch: pytest.MonkeyPatch) -> None:
-  from datetime import date
-
-  monkeypatch.setattr(
-    pc,
-    'date',
-    type(
-      'MockDate',
-      (),
-      {
-        'today': staticmethod(lambda: date(2026, 3, 18)),
-      },
-    ),
-  )
-  assert pc._detail_line(2, '2026-03-18') == 'TODAY'
-
-
-def test_detail_tomorrow(monkeypatch: pytest.MonkeyPatch) -> None:
-  from datetime import date
-
-  monkeypatch.setattr(
-    pc,
-    'date',
-    type(
-      'MockDate',
-      (),
-      {
-        'today': staticmethod(lambda: date(2026, 3, 18)),
-      },
-    ),
-  )
-  assert pc._detail_line(2, '2026-03-19') == 'TOMORROW'
-
-
-def test_detail_in_n_days(monkeypatch: pytest.MonkeyPatch) -> None:
-  from datetime import date
-
-  monkeypatch.setattr(
-    pc,
-    'date',
-    type(
-      'MockDate',
-      (),
-      {
-        'today': staticmethod(lambda: date(2026, 3, 18)),
-      },
-    ),
-  )
-  assert pc._detail_line(2, '2026-03-21') == 'IN 3 DAYS'
-
-
-def test_detail_datetime_format(monkeypatch: pytest.MonkeyPatch) -> None:
-  from datetime import date
-
-  monkeypatch.setattr(
-    pc,
-    'date',
-    type(
-      'MockDate',
-      (),
-      {
-        'today': staticmethod(lambda: date(2026, 3, 18)),
-      },
-    ),
-  )
-  assert pc._detail_line(2, '2026-03-19 00:00:00') == 'TOMORROW'
-
-
-def test_detail_no_date() -> None:
-  assert pc._detail_line(2, None) == ''
-
-
-def test_detail_bad_date() -> None:
-  assert pc._detail_line(2, 'not-a-date') == ''
-
-
-def test_detail_overdue(monkeypatch: pytest.MonkeyPatch) -> None:
-  from datetime import date
-
-  monkeypatch.setattr(
-    pc,
-    'date',
-    type(
-      'MockDate',
-      (),
-      {
-        'today': staticmethod(lambda: date(2026, 3, 18)),
-      },
-    ),
-  )
-  assert pc._detail_line(2, '2026-03-16') == 'OVERDUE'
+@pytest.mark.parametrize(
+  'expected, detail',
+  [
+    ('2026-09-21', 'TODAY'),
+    ('2026-09-22', 'TOMORROW'),
+    ('2026-09-24', 'IN 3 DAYS'),
+    ('2026-09-22 00:00:00', 'TOMORROW'),
+    ('2026-09-20', 'OVERDUE'),
+    (None, ''),
+    ('not-a-date', ''),
+  ],
+)
+def test_detail_in_scheduler_timezone(sydney_midnight: None, expected: str | None, detail: str) -> None:
+  assert pc._detail_line(2, expected) == detail
 
 
 def test_delivering_beats_overdue() -> None:
