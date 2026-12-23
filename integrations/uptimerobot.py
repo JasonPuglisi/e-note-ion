@@ -102,28 +102,41 @@ def _fetch_monitors() -> list[dict[str, Any]]:
 
   api_key = _config_mod.get('uptimerobot', 'api_key')
 
-  try:
-    r = fetch_with_retry(
-      'POST',
-      _API_URL,
-      data={
-        'api_key': api_key,
-        'format': 'json',
-        'logs': '1',
-        'logs_limit': '1',
-      },
-      timeout=10,
-    )
-    r.raise_for_status()
-  except requests.RequestException as e:
-    raise IntegrationDataUnavailableError(f'UptimeRobot: API request failed — {e}') from None
+  monitors: list[dict[str, Any]] = []
+  while True:
+    offset = len(monitors)
+    try:
+      r = fetch_with_retry(
+        'POST',
+        _API_URL,
+        data={
+          'api_key': api_key,
+          'format': 'json',
+          'logs': '1',
+          'logs_limit': '1',
+          'offset': offset,
+          'limit': 50,
+        },
+        timeout=10,
+      )
+      r.raise_for_status()
+    except requests.RequestException as e:
+      raise IntegrationDataUnavailableError(f'UptimeRobot: API request failed — {e}') from None
 
-  data = r.json()
-  if data.get('stat') != 'ok':
-    error_msg = data.get('error', {}).get('message', 'unknown error')
-    raise IntegrationDataUnavailableError(f'UptimeRobot: API returned error — {error_msg}')
+    data = r.json()
+    if data.get('stat') != 'ok':
+      error_msg = data.get('error', {}).get('message', 'unknown error')
+      raise IntegrationDataUnavailableError(f'UptimeRobot: API returned error — {error_msg}')
 
-  return data.get('monitors', [])
+    page = data.get('monitors', [])
+    pagination = data.get('pagination', {})
+    if int(pagination.get('offset', offset)) != offset:
+      raise IntegrationDataUnavailableError('UptimeRobot: unexpected page offset')
+    monitors.extend(page)
+    if len(monitors) >= int(pagination.get('total', len(monitors))):
+      return monitors
+    if not page:
+      raise IntegrationDataUnavailableError('UptimeRobot: incomplete monitor list')
 
 
 def get_variables() -> dict[str, list[list[str]]]:

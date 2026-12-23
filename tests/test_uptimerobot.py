@@ -325,3 +325,28 @@ def test_cache_hit_avoids_fetch() -> None:
 )
 def test_fmt_duration(seconds: int, expected: str) -> None:
   assert uptimerobot._fmt_duration(seconds) == expected
+
+
+def test_outage_on_second_page() -> None:
+  first = _api_response([_monitor(id=i) for i in range(50)])
+  first['pagination']['total'] = 51
+  second = _api_response([_monitor(id=50, status=9, friendly_name='Late page')])
+  second['pagination'].update(offset=50, total=51)
+  with patch.object(
+    uptimerobot, 'fetch_with_retry', side_effect=[_mock_response(first), _mock_response(second)]
+  ) as fetch:
+    assert uptimerobot.get_variables()['monitor'] == [['LATE PAGE']]
+    assert [call.kwargs['data']['offset'] for call in fetch.call_args_list] == [0, 50]
+
+
+@pytest.mark.parametrize('repeat', [True, False])
+def test_incomplete_pagination_is_not_reported_as_all_up(repeat: bool) -> None:
+  first = _api_response([_monitor()])
+  first['pagination']['total'] = 2
+  second = _api_response([])
+  second['pagination'].update(offset=1, total=2)
+  responses = [_mock_response(first), _mock_response(first if repeat else second)]
+  with patch.object(uptimerobot, 'fetch_with_retry', side_effect=responses):
+    with pytest.raises(IntegrationDataUnavailableError) as exc:
+      uptimerobot.get_variables()
+    assert not exc.value.expected
