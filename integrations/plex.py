@@ -13,6 +13,10 @@
 # stop→play between back-to-back episodes). Only the settled final state
 # reaches the board.
 #
+# Plex reports every player on the server. The first one to start keeps the
+# board until it stops or its card leaves the board, and events from the others
+# are ignored until then.
+#
 # Requires Plex Pass and a webhook configured in Plex Media Server settings
 # to POST to the scheduler's webhook endpoint. See content/contrib/plex.md
 # for setup instructions.
@@ -26,6 +30,7 @@ import enum
 import json
 import logging
 import threading
+import time
 from pathlib import Path
 from typing import Any
 
@@ -44,6 +49,9 @@ _STOP_EVENTS = frozenset({'media.stop'})
 
 # All events this integration handles; others are silently discarded.
 _HANDLED_EVENTS = _PLAY_EVENTS | {_PAUSE_EVENT} | _STOP_EVENTS
+
+# Media types that can be shown. Music, photos and trailers never touch the board.
+_VIDEO_TYPES = frozenset({'episode', 'movie'})
 
 # Debounce window applied to play, pause, and stop events.
 _DEBOUNCE_SECS = 3
@@ -76,6 +84,13 @@ _state_lock = threading.RLock()
 # PLAYING. pause is only valid from PLAYING. stop is valid from PLAYING or
 # PAUSED. Invalid transitions return None without firing any display update.
 _state: _State = _State.IDLE
+
+# Player.uuid of the player that _state describes. Empty when Plex sent none.
+_player: str = ''
+
+# time.monotonic() until which an enqueued card may still be waiting its turn,
+# so its player keeps the board although the card isn't up yet.
+_card_waits_until: float = 0.0
 
 # Pending debounce timers for play, pause, and stop events. All three share
 # the same _DEBOUNCE_SECS window. Incoming events cancel sibling timers so
@@ -298,6 +313,25 @@ def _cancel_pending_timers() -> None:
     _saved_stop_data = None
 
 
+def _player_id(payload: dict[str, Any]) -> str:
+  """Return the ID of the player an event came from, or '' if it has none."""
+  player = payload.get('Player')
+  return str(player.get('uuid') or '') if isinstance(player, dict) else ''
+
+
+def _player_has_board() -> bool:
+  """Return whether the current player's card is up or on its way. Caller holds _state_lock."""
+  if _state == _State.IDLE:
+    return False
+  if _pending_play_timer is not None or _pending_pause_timer is not None:
+    return True
+  if time.monotonic() < _card_waits_until:
+    return True
+  import scheduler as _sched
+
+  return _sched.current_hold_tag() == 'plex'
+
+
 def _is_public_and_private(event: str) -> bool:
   """Return whether public mode is active and this event's template is private."""
   import public as _public_mod
@@ -322,6 +356,9 @@ def handle_webhook(payload: dict[str, Any], credential_name: str | None = None) 
   - pause: only valid from PLAYING; ignored in IDLE or PAUSED.
   - stop: only valid from PLAYING or PAUSED; ignored in IDLE.
 
+  The state belongs to one player at a time. Another player can only take over
+  by starting playback once the current one has stopped or lost the board.
+
   All three event types are debounced: the display update is enqueued
   asynchronously after _DEBOUNCE_SECS seconds. Incoming events cancel
   sibling timers so that rapid self-cancelling sequences (play→pause,
@@ -335,7 +372,7 @@ def handle_webhook(payload: dict[str, Any], credential_name: str | None = None) 
   webhook and the actual enqueueing is handled by the timer callbacks.
   """
   global _state, _pending_play_timer, _pending_pause_timer, _pending_stop_timer
-  global _pending_stop_data, _saved_stop_data
+  global _pending_stop_data, _saved_stop_data, _player
 
   with _state_lock:
     try:
@@ -354,6 +391,20 @@ def handle_webhook(payload: dict[str, Any], credential_name: str | None = None) 
         _trakt.clear_watching_state()
       except ImportError:
         pass
+
+      # A stop without metadata still ends playback, with a bare card.
+      metadata = payload.get('Metadata')
+      media_type = metadata.get('type') if metadata else None
+      if media_type not in _VIDEO_TYPES and (metadata or event not in _STOP_EVENTS):
+        logger.debug('plex: discarding %s: nothing to show (media_type=%r)', event, media_type)
+        return None
+
+      player = _player_id(payload)
+      if player != _player:
+        if event not in _PLAY_EVENTS or _player_has_board():
+          logger.debug('plex: discarding %s: another player has the board', event)
+          return None
+        _player = player
 
       # Public mode: plex content is private, so nothing will reach the board.
       # Return before scheduling any timer — a fired timer would enqueue a
@@ -385,9 +436,6 @@ def handle_webhook(payload: dict[str, Any], credential_name: str | None = None) 
           logger.debug('plex: cancelled pending stop timer (play/resume arrived)')
         _state = _State.PLAYING
 
-        # Build metadata.
-        metadata = payload.get('Metadata')
-        media_type = metadata.get('type') if metadata else None
         show_name_rows, episode_line = _build_metadata(metadata, media_type, event)
 
         if not show_name_rows:
@@ -411,7 +459,7 @@ def handle_webhook(payload: dict[str, Any], credential_name: str | None = None) 
         captured_show_name = show_name_rows  # closure needs the local value
 
         def _enqueue_now_playing() -> None:
-          global _pending_play_timer, _saved_stop_data
+          global _pending_play_timer, _saved_stop_data, _card_waits_until
           with _state_lock:
             _pending_play_timer = None
             _saved_stop_data = None  # NOW PLAYING confirmed shown; discard rescued stop data
@@ -421,6 +469,7 @@ def handle_webhook(payload: dict[str, Any], credential_name: str | None = None) 
             if not captured_show_name:  # defensive re-check
               logger.debug('plex: play timer fired but show_name empty, skipping')
               return
+            _card_waits_until = time.monotonic() + timeout
           import scheduler as _sched
 
           logger.debug('plex: play debounce elapsed, enqueueing now_playing (credential=%r)', credential_name)
@@ -453,9 +502,6 @@ def handle_webhook(payload: dict[str, Any], credential_name: str | None = None) 
           logger.debug('plex: cancelled pending play timer (pause arrived)')
         _state = _State.PAUSED
 
-        # Build metadata.
-        metadata = payload.get('Metadata')
-        media_type = metadata.get('type') if metadata else None
         show_name_rows, episode_line = _build_metadata(metadata, media_type, event)
 
         if not show_name_rows:
@@ -478,7 +524,7 @@ def handle_webhook(payload: dict[str, Any], credential_name: str | None = None) 
         timeout = cfg['timeout']
 
         def _enqueue_paused() -> None:
-          global _pending_pause_timer
+          global _pending_pause_timer, _card_waits_until
           with _state_lock:
             _pending_pause_timer = None
             if _state != _State.PAUSED:
@@ -490,6 +536,8 @@ def handle_webhook(payload: dict[str, Any], credential_name: str | None = None) 
           if hold_tag != 'plex':
             logger.debug('plex: pause timer fired but board tag=%r, skipping', hold_tag)
             return
+          with _state_lock:
+            _card_waits_until = time.monotonic() + timeout
           logger.debug('plex: pause debounce elapsed, enqueueing paused (credential=%r)', credential_name)
           _sched.enqueue(
             priority=priority,
@@ -528,9 +576,6 @@ def handle_webhook(payload: dict[str, Any], credential_name: str | None = None) 
           return None
         _state = _State.IDLE
 
-        # Build metadata from the current stop event.
-        metadata = payload.get('Metadata')
-        media_type = metadata.get('type') if metadata else None
         show_name_rows, episode_line = _build_metadata(metadata, media_type, event)
 
         cfg = _load_template_config('stopped')

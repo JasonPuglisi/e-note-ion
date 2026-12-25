@@ -71,13 +71,17 @@ The square shows the state. The text is `NOW PLAYING` for all three.
 - **Episodes:** show on row 2, then season, episode and title. If the line is too
   long, a leading "The", "A" or "An" is dropped before it's cut with `...`.
 - **Movies:** the title uses rows 2 and 3.
-- Music and photos are ignored.
+- Music, photos and trailers are ignored.
 
 Changes take 3 seconds to appear, so skipping between episodes doesn't flash the
 board.
 
 Webhooks cover the server owner and everyone the server is shared with. The board
-shows all of it, not just what you watch.
+can show any of it, not just what you watch.
+
+**One player at a time.** The first player to start keeps the board until it
+stops, or until its card reaches its hold limit. Other players are ignored until
+then. One that's already playing appears the next time it plays or resumes.
 
 ## Schedule
 
@@ -113,4 +117,5 @@ Plex doesn't publish a changelog for webhooks. After a major Plex update, check
 that play, pause and stop still work, and compare the payload with
 [Plex's webhook docs](https://support.plex.tv/articles/115002267687-webhooks/).
 The integration uses `event` and, under `Metadata`, `type`, `title`,
-`grandparentTitle`, `parentIndex`, `index` and `Guid`.
+`grandparentTitle`, `parentIndex`, `index` and `Guid`. It tells players apart by
+`uuid` under `Player`.

@@ -1,3 +1,4 @@
+import time
 from collections.abc import Iterator
 from typing import Any
 from unittest.mock import patch
@@ -73,6 +74,8 @@ def _reset_plex_state(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
   monkeypatch.setattr(_plex, '_pending_stop_timer', None)
   monkeypatch.setattr(_plex, '_pending_stop_data', None)
   monkeypatch.setattr(_plex, '_saved_stop_data', None)
+  monkeypatch.setattr(_plex, '_player', '')
+  monkeypatch.setattr(_plex, '_card_waits_until', 0.0)
   yield
   # Cancel before monkeypatch restores the previous timer references. Otherwise
   # a delayed stop can interrupt an unrelated scheduler or webhook test.
@@ -702,6 +705,129 @@ def test_handle_webhook_unknown_event_returns_none() -> None:
 def test_handle_webhook_scrobble_returns_none() -> None:
   """media.scrobble is not handled — it fires at ~80% playback and is too noisy."""
   assert _plex.handle_webhook({'event': 'media.scrobble'}) is None
+
+
+# ---------------------------------------------------------------------------
+# Two players at once
+# ---------------------------------------------------------------------------
+
+
+def _from(player: str, payload: dict[str, Any]) -> dict[str, Any]:
+  return payload | {'Player': {'uuid': player, 'title': f'{player} player'}}
+
+
+@pytest.fixture()
+def _tv_playing() -> Iterator[Any]:
+  """The TV's film is on the board. Yields the mock that says what the board holds."""
+  with (
+    patch('scheduler.enqueue'),
+    patch('scheduler.fire_hold_interrupt'),
+    patch('scheduler.current_hold_tag', return_value='plex') as tag,
+  ):
+    _plex.handle_webhook(_from('tv', _movie_payload('media.play', 'Inception')))
+    _fire_play_timer()
+    _plex._card_waits_until = 0.0  # the card has reached the board
+    yield tag
+
+
+def _no_timers() -> bool:
+  return not (_plex._pending_play_timer or _plex._pending_pause_timer or _plex._pending_stop_timer)
+
+
+@pytest.mark.parametrize('event', ['media.play', 'media.resume', 'media.pause', 'media.stop'])
+@pytest.mark.parametrize('tv_paused', [False, True])
+def test_second_player_is_ignored_while_the_first_has_the_board(_tv_playing: Any, event: str, tv_paused: bool) -> None:
+  if tv_paused:
+    _plex.handle_webhook(_from('tv', _movie_payload('media.pause', 'Inception')))
+    _fire_pause_timer()
+    _plex._card_waits_until = 0.0
+  before = _plex._state
+  _plex.handle_webhook(_from('phone', _episode_payload(event)))
+  assert _no_timers()
+  assert (_plex._state, _plex._player) == (before, 'tv')
+
+
+def test_first_player_can_still_pause_and_stop_after_a_second_one_stops(_tv_playing: Any) -> None:
+  for event in ('media.play', 'media.stop'):
+    _plex.handle_webhook(_from('phone', _episode_payload(event)))
+  _plex.handle_webhook(_from('tv', _movie_payload('media.pause', 'Inception')))
+  assert _plex._pending_pause_timer is not None
+  _plex.handle_webhook(_from('tv', _movie_payload('media.stop', 'Inception')))
+  assert _plex._pending_stop_timer is not None
+
+
+def test_second_player_does_not_cancel_the_first_ones_pending_card(_tv_playing: Any) -> None:
+  """During the 3-second wait nothing is queued yet and the board may show anything."""
+  _tv_playing.return_value = ''
+  for event in ('media.resume', 'media.pause'):
+    _plex.handle_webhook(_from('tv', _movie_payload(event)))
+    timers = (_plex._pending_play_timer, _plex._pending_pause_timer)
+    assert any(timers)
+    _plex.handle_webhook(_from('phone', _episode_payload('media.play')))
+    _plex.handle_webhook(_from('phone', _episode_payload('media.stop')))
+    assert (_plex._pending_play_timer, _plex._pending_pause_timer) == timers
+
+
+def test_second_player_cannot_cancel_the_first_ones_stopped_card(_tv_playing: Any) -> None:
+  _plex.handle_webhook(_from('tv', _movie_payload('media.stop', 'Inception')))
+  timer = _plex._pending_stop_timer
+  assert timer is not None
+  _plex.handle_webhook(_from('phone', _episode_payload('media.stop')))
+  assert _plex._pending_stop_timer is timer
+
+
+def test_second_player_takes_over_after_the_first_stops(_tv_playing: Any) -> None:
+  _plex.handle_webhook(_from('tv', _movie_payload('media.stop', 'Inception')))
+  _plex.handle_webhook(_from('phone', _episode_payload('media.play')))
+  assert _plex._player == 'phone'
+  assert _plex._pending_play_timer is not None
+
+
+@pytest.mark.parametrize(('event', 'takes_over'), [('media.play', True), ('media.pause', False), ('media.stop', False)])
+def test_missed_stop_only_blocks_until_the_card_is_gone(_tv_playing: Any, event: str, takes_over: bool) -> None:
+  """Once the hold limit clears the card, another player can start, but not end playback it never had."""
+  _tv_playing.return_value = ''
+  _plex.handle_webhook(_from('phone', _episode_payload(event)))
+  assert (_plex._player == 'phone') is takes_over
+  assert (_plex._pending_play_timer is not None) is takes_over
+
+
+def test_card_waiting_for_its_turn_keeps_its_player(_tv_playing: Any) -> None:
+  """A queued card hasn't set the board's tag yet, so its timeout decides."""
+  _tv_playing.return_value = 'bart'
+  _plex._card_waits_until = time.monotonic() + 30
+  _plex.handle_webhook(_from('phone', _episode_payload('media.play')))
+  assert _plex._player == 'tv'
+
+
+def test_play_and_pause_cards_wait_for_their_timeout(_tv_playing: Any) -> None:
+  start = time.monotonic()
+  _plex.handle_webhook(_from('tv', _movie_payload('media.pause')))
+  _fire_pause_timer()
+  assert start + 29 < _plex._card_waits_until < start + 60
+  _plex._card_waits_until = 0.0
+  _plex.handle_webhook(_from('tv', _movie_payload('media.resume')))
+  _fire_play_timer()
+  assert start + 29 < _plex._card_waits_until < start + 60
+
+
+@pytest.mark.parametrize('media_type', ['track', 'photo', 'clip'])
+def test_music_never_claims_or_clears_the_board(media_type: str) -> None:
+  song = {'type': media_type, 'title': 'Some Song'}
+  _plex.handle_webhook(_from('phone', {'event': 'media.play', 'Metadata': song}))
+  assert (_plex._state, _plex._player) == (_plex._State.IDLE, '')
+  _plex.handle_webhook(_from('phone', _movie_payload('media.play')))
+  timer = _plex._pending_play_timer
+  _plex.handle_webhook(_from('phone', {'event': 'media.stop', 'Metadata': song}))
+  assert _plex._pending_play_timer is timer
+
+
+@pytest.mark.parametrize('player', [None, 'tv', {}, {'uuid': None}, {'title': 'TV'}])
+def test_events_without_a_player_id_count_as_one_player(player: Any) -> None:
+  _plex.handle_webhook(_movie_payload('media.play') | {'Player': player})
+  assert _plex._pending_play_timer is not None
+  _plex.handle_webhook(_movie_payload('media.stop'))
+  assert _plex._pending_stop_timer is not None
 
 
 # ---------------------------------------------------------------------------
