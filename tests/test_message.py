@@ -238,21 +238,27 @@ def _make_register_payload(
   }
 
 
-def test_register_with_named_credential_allowed() -> None:
-  # Any named (non-None) credential may register.
-  with patch('config.write_config_section'):
-    result = message.handle_webhook(_make_register_payload(), credential_name='message-admin')
-  assert result is None  # registration always returns None (no display message)
-
-
-def test_register_with_none_credential_rejected() -> None:
-  result = message.handle_webhook(_make_register_payload(), credential_name=None)
+@pytest.mark.parametrize('credential', ['bob', 'alice', 'Admin', '', None])
+def test_register_requires_the_admin_credential(credential: str | None, caplog: pytest.LogCaptureFixture) -> None:
+  with patch('config.write_config_section') as mock_write:
+    result = message.handle_webhook(_make_register_payload(), credential_name=credential)
   assert result is None
+  mock_write.assert_not_called()
+  assert 'must use the admin credential' in caplog.text
+
+
+@pytest.mark.parametrize('name', ['admin', 'Admin', ' ADMIN '])
+def test_register_refuses_the_admin_name(name: str, caplog: pytest.LogCaptureFixture) -> None:
+  with patch('config.write_config_section') as mock_write:
+    result = message.handle_webhook(_make_register_payload(name=name), credential_name='admin')
+  assert result is None
+  mock_write.assert_not_called()
+  assert 'reserved' in caplog.text
 
 
 def test_register_stores_credential_and_friend() -> None:
   with patch('config.write_config_section') as mock_write:
-    result = message.handle_webhook(_make_register_payload(), credential_name='message-admin')
+    result = message.handle_webhook(_make_register_payload(), credential_name='admin')
   assert result is None
   assert mock_write.call_count == 2
   # First call: credential section
@@ -274,52 +280,52 @@ def test_register_stores_credential_and_friend() -> None:
 
 def test_register_overwrite_is_idempotent() -> None:
   with patch('config.write_config_section') as mock_write:
-    message.handle_webhook(_make_register_payload(), credential_name='message-admin')
-    message.handle_webhook(_make_register_payload(), credential_name='message-admin')
+    message.handle_webhook(_make_register_payload(), credential_name='admin')
+    message.handle_webhook(_make_register_payload(), credential_name='admin')
   assert mock_write.call_count == 4  # 2 calls per registration
 
 
 def test_register_spaces_in_name_converted_to_hyphens() -> None:
   with patch('config.write_config_section') as mock_write:
-    message.handle_webhook(_make_register_payload(name='Bob Smith'), credential_name='message-admin')
+    message.handle_webhook(_make_register_payload(name='Bob Smith'), credential_name='admin')
   assert mock_write.call_args_list[0].args[0] == 'webhook.credentials.message.friend.bob-smith'
 
 
 def test_register_invalid_name_returns_none(caplog: pytest.LogCaptureFixture) -> None:
-  result = message.handle_webhook(_make_register_payload(name='!invalid'), credential_name='message-admin')
+  result = message.handle_webhook(_make_register_payload(name='!invalid'), credential_name='admin')
   assert result is None
   assert 'invalid' in caplog.text.lower()
 
 
 def test_register_invalid_color_returns_none(caplog: pytest.LogCaptureFixture) -> None:
-  result = message.handle_webhook(_make_register_payload(color='Z'), credential_name='message-admin')
+  result = message.handle_webhook(_make_register_payload(color='Z'), credential_name='admin')
   assert result is None
   assert 'invalid' in caplog.text.lower()
 
 
 def test_register_full_color_name_accepted() -> None:
   with patch('config.write_config_section') as mock_write:
-    message.handle_webhook(_make_register_payload(color='Green'), credential_name='message-admin')
+    message.handle_webhook(_make_register_payload(color='Green'), credential_name='admin')
   friend_call = mock_write.call_args_list[1]
   assert friend_call.args[1]['color'] == 'G'
 
 
 def test_register_full_color_name_case_insensitive() -> None:
   with patch('config.write_config_section') as mock_write:
-    message.handle_webhook(_make_register_payload(color='VIOLET'), credential_name='message-admin')
+    message.handle_webhook(_make_register_payload(color='VIOLET'), credential_name='admin')
   friend_call = mock_write.call_args_list[1]
   assert friend_call.args[1]['color'] == 'V'
 
 
 def test_register_heart_full_name_accepted() -> None:
   with patch('config.write_config_section') as mock_write:
-    message.handle_webhook(_make_register_payload(color='Heart'), credential_name='message-admin')
+    message.handle_webhook(_make_register_payload(color='Heart'), credential_name='admin')
   friend_call = mock_write.call_args_list[1]
   assert friend_call.args[1]['color'] == 'H'
 
 
 def test_register_short_passphrase_returns_none(caplog: pytest.LogCaptureFixture) -> None:
-  result = message.handle_webhook(_make_register_payload(passphrase='abc'), credential_name='message-admin')
+  result = message.handle_webhook(_make_register_payload(passphrase='abc'), credential_name='admin')
   assert result is None
   assert 'short' in caplog.text.lower()
 

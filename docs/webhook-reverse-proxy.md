@@ -66,11 +66,14 @@ Each integration's guide has its payload:
 | Status | Meaning |
 |---|---|
 | `200` | Accepted. The body is `Enqueued`, `Interrupted` or `Discarded`. `Discarded` means the request queued no message itself. That's always so for `plex`, `scheduler` and `diving`. Anywhere else, check the log. |
-| `400` | The body isn't valid JSON. Anything past 64 KB is cut off. |
+| `400` | The body isn't valid JSON, or its length is negative. Anything past 64 KB is cut off. |
 | `401` | The secret is missing, wrong, or for something else |
 | `404` | Wrong path, or that integration has no webhook |
 | `500` | The integration rejected the request. The log says why. |
 | `503` | Too many secrets are being checked at once. Try again shortly. |
+
+A request has 20 seconds to arrive, and up to 32 connections can be open at once.
+Past either limit, the connection is closed without a response.
 
 ## Do you need HTTPS?
 

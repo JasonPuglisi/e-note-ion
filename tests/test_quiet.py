@@ -15,6 +15,7 @@ def _reset_state() -> None:
   """Reset quiet module state before each test."""
   _mod._active = False
   _mod._virtual_state = None
+  _mod._virtual_private = False
   _mod._changed.clear()
 
 
@@ -111,7 +112,7 @@ def test_set_quiet_false_preserves_virtual_state() -> None:
 
 def test_set_and_get_virtual_state() -> None:
   grid = [[1, 2], [3, 4]]
-  _mod.set_virtual_state(grid)
+  _mod.set_virtual_state(grid, private=False)
   assert _mod.get_virtual_state() == grid
 
 
@@ -119,11 +120,12 @@ def test_get_virtual_state_default_none() -> None:
   assert _mod.get_virtual_state() is None
 
 
-def test_pop_virtual_state_returns_and_clears() -> None:
+@pytest.mark.parametrize('private', [True, False])
+def test_pop_virtual_state_returns_and_clears(private: bool) -> None:
   grid = [[5, 6], [7, 8]]
-  _mod.set_virtual_state(grid)
+  _mod.set_virtual_state(grid, private=private)
   result = _mod.pop_virtual_state()
-  assert result == grid
+  assert result == (grid, private)
   assert _mod.get_virtual_state() is None
 
 

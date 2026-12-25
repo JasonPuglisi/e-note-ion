@@ -1,5 +1,6 @@
 import tomllib
 from pathlib import Path
+from typing import Any
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -552,6 +553,17 @@ def test_flat_message_credentials_no_longer_authenticate(monkeypatch: pytest.Mon
     },
   )
   assert sorted(_mod.get_credentials('message')) == ['admin'], 'flat alice must not be returned'
+
+
+@pytest.mark.parametrize('with_admin', [True, False])
+def test_friend_named_admin_never_acts_as_the_admin(monkeypatch: pytest.MonkeyPatch, with_admin: bool) -> None:
+  message: dict[str, Any] = {'friend': {'admin': {'secret_hash': 'friend'}, 'bob': {'secret_hash': 'bob'}}}
+  if with_admin:
+    message['admin'] = {'secret_hash': 'owner'}
+  monkeypatch.setattr(_mod, '_config', {'webhook': {'credentials': {'message': message}}})
+  creds = _mod.get_credentials('message')
+  assert creds.get('admin') == ({'secret_hash': 'owner'} if with_admin else None)
+  assert creds['bob'] == {'secret_hash': 'bob'}
 
 
 def test_flat_credentials_still_work_for_other_integrations(monkeypatch: pytest.MonkeyPatch) -> None:

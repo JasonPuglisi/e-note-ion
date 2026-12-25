@@ -39,6 +39,7 @@ _WAKE_PATH = _DATA_DIR / 'quiet.json'
 _lock = threading.Lock()
 _active: bool = False
 _virtual_state: list[list[int]] | None = None
+_virtual_private: bool = False  # whether that content is hidden in public mode
 
 # Pending deferred wake. _wake_generation increments on every arm so a timer
 # callback that was already running when it got cancelled or replaced (and is
@@ -247,11 +248,12 @@ def is_quiet() -> bool:
     return _active
 
 
-def set_virtual_state(characters: list[list[int]]) -> None:
+def set_virtual_state(characters: list[list[int]], *, private: bool) -> None:
   """Store rendered character codes as the virtual board state."""
-  global _virtual_state
+  global _virtual_state, _virtual_private
   with _lock:
     _virtual_state = characters
+    _virtual_private = private
 
 
 def get_virtual_state() -> list[list[int]] | None:
@@ -260,16 +262,19 @@ def get_virtual_state() -> list[list[int]] | None:
     return _virtual_state
 
 
-def pop_virtual_state() -> list[list[int]] | None:
-  """Return and clear the virtual state.
+def pop_virtual_state() -> tuple[list[list[int]], bool] | None:
+  """Return and clear the virtual state and whether it's private.
 
   Called by the worker on quiet→wake transition to send the virtual state
   to the real board.
   """
-  global _virtual_state
+  global _virtual_state, _virtual_private
   with _lock:
-    state = _virtual_state
+    if _virtual_state is None:
+      return None
+    state = (_virtual_state, _virtual_private)
     _virtual_state = None
+    _virtual_private = False
     return state
 
 

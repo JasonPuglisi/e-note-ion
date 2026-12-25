@@ -111,7 +111,7 @@ Line breaks start new rows. Color codes aren't interpreted: `[R]` shows as `R`.
 
 ### Register a friend
 
-Use the admin secret.
+Use the admin secret. Friends' passphrases can't register anyone.
 
 ```json
 {
@@ -125,13 +125,13 @@ Use the admin secret.
 | Field | Required | Description |
 |---|---|---|
 | `action` | Yes | `"register"` |
-| `name` | Yes | Letters, digits, `-` and `_`, starting with a letter or digit. Spaces become hyphens and it's lowercased |
+| `name` | Yes | Letters, digits, `-` and `_`, starting with a letter or digit. Spaces become hyphens and it's lowercased. `admin` is reserved |
 | `color` | No | Name or letter from the list above. Default: white |
 | `passphrase` | Yes | At least 8 characters |
 
 ## Security
 
-- Registering accepts any `message` credential, so only add friends you trust.
+- Only the admin secret can register friends.
 - Passphrases work only on this endpoint, and `config.toml` holds only argon2id
   hashes of them.
 - The admin Shortcut contains your admin secret. Don't share your copy.

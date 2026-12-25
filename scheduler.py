@@ -21,9 +21,11 @@ import getpass
 import heapq
 import importlib
 import importlib.metadata
+import io
 import json
 import logging
 import secrets
+import socket
 import sys
 import threading
 import time
@@ -427,25 +429,16 @@ def _do_hold(
     # will write to the board directly via _do_refresh's is_quiet() check.
     now_quiet = _quiet_mod.is_quiet()
     if was_quiet and not now_quiet:
-      virtual = _quiet_mod.pop_virtual_state()
-      if virtual is not None:
-        logger.info('[hold] quiet→wake during %s — sending virtual state to board', message.name)
-        try:
-          _vb.set_state_raw(virtual)
-        except _vb.DuplicateContentError:
-          pass
-        except _vb.BoardLockedError:
-          logger.warning('[hold] board locked on wake — virtual state discarded')
-        except Exception as e:  # noqa: BLE001
-          logger.error('[hold] error sending virtual state on wake: %s', e)
+      _send_virtual_state()
     was_quiet = now_quiet
 
-    # Detect public mode activation while the board shows private content.
-    # Break immediately so the worker can drain the queue or clear the board.
+    # Detect public mode activation while the board shows private content, or
+    # while quiet mode is holding a private message back. Break immediately so
+    # the worker can drain the queue or clear the board.
     if _public_mod.changed_event().is_set():
       _public_mod.changed_event().clear()
-      if _board_showing_private:
-        logger.info('[hold] public mode activated while private content displayed (%s) — breaking', message.name)
+      if _board_showing_private or _is_private(message):
+        logger.info('[hold] public mode activated during private content (%s) — breaking', message.name)
         break
 
     if refresh_fn and refresh_interval:
@@ -458,14 +451,48 @@ def _do_hold(
           logger.warning('Refresh error for %s: %s', message.name, e)
 
 
+def _is_private(message: QueuedMessage) -> bool:
+  """Return whether a queued message must stay hidden in public mode."""
+  if message.data.get('private'):
+    return True
+  return message.name.startswith('webhook.') and _webhook_private.get(message.name.removeprefix('webhook.'), False)
+
+
+def _send_virtual_state() -> None:
+  """Show what quiet mode held back, now that the board is awake.
+
+  Private content is dropped if public mode came on in the meantime.
+  """
+  global _board_showing_private
+  virtual = _quiet_mod.pop_virtual_state()
+  if virtual is None:
+    return
+  grid, private = virtual
+  if private and _public_mod.is_public():
+    logger.info('Quiet mode ended — dropping private content hidden in public mode')
+    return
+  logger.info('Quiet mode ended — sending virtual state to board')
+  try:
+    _vb.set_state_raw(grid)
+  except _vb.DuplicateContentError:
+    pass  # content already showing
+  except _vb.BoardLockedError:
+    logger.warning('Board locked on wake — virtual state discarded')
+    return
+  except Exception as e:  # noqa: BLE001
+    logger.error('Error sending virtual state on wake: %s', e)
+    return
+  _board_showing_private = private
+
+
 def _clear_private_content() -> None:
   """Drain the queue for the next public message, or clear the board.
 
   Called when public mode is activated while the board shows private content.
   Skips private messages in the queue until a public one is found (put back for
   the main loop). If no public message is available, sends a blank grid to the
-  board. Privacy trumps quiet mode: the blank grid is sent to the real board
-  even when quiet is active.
+  board. Privacy trumps quiet mode: when quiet is active, the blank grid is
+  always sent to the real board, because the next message won't replace it.
   """
   global _board_showing_private
   found_public = False
@@ -474,16 +501,13 @@ def _clear_private_content() -> None:
       m = _queue.get_nowait()
     except Empty:
       break
-    m_private = m.data.get('private')
-    if not m_private and m.name.startswith('webhook.'):
-      m_private = _webhook_private.get(m.name.removeprefix('webhook.'), False)
-    if m_private:
+    if _is_private(m):
       logger.debug('Draining %s — private content hidden in public mode', m.name)
       continue
     _queue.put(m)
     found_public = True
     break
-  if not found_public:
+  if not found_public or _quiet_mod.is_quiet():
     logger.info('Public mode active with private content displayed — clearing board')
     try:
       blank = [[0] * _vb.model.cols for _ in range(_vb.model.rows)]
@@ -529,17 +553,7 @@ def _delivery_loop() -> None:
     # so it wakes to contextually relevant content. Detected within ≤1s of
     # the wake webhook firing (the pop_valid_message timeout).
     if not _quiet_mod.is_quiet():
-      virtual = _quiet_mod.pop_virtual_state()
-      if virtual is not None:
-        logger.info('Quiet mode ended — sending virtual state to board')
-        try:
-          _vb.set_state_raw(virtual)
-        except _vb.DuplicateContentError:
-          pass  # content already showing
-        except _vb.BoardLockedError:
-          logger.warning('Board locked on wake — virtual state discarded')
-        except Exception as e:  # noqa: BLE001
-          logger.error('Error sending virtual state on wake: %s', e)
+      _send_virtual_state()
 
     # Public mode activated while idle — if the board shows private content,
     # drain the queue for the next public message or clear the board.
@@ -569,9 +583,7 @@ def _delivery_loop() -> None:
     if message is None:
       continue
 
-    is_private = message.data.get('private')
-    if not is_private and message.name.startswith('webhook.'):
-      is_private = _webhook_private.get(message.name.removeprefix('webhook.'), False)
+    is_private = _is_private(message)
     if _public_mod.is_public() and is_private:
       logger.debug('Skipping %s — private content hidden in public mode', message.name)
       continue
@@ -640,7 +652,7 @@ def _delivery_loop() -> None:
     # no vestaboard health event is recorded — recording a fake success
     # there would mask real outages whenever quiet mode is active.
     if _quiet_mod.is_quiet():
-      _quiet_mod.set_virtual_state(grid)
+      _quiet_mod.set_virtual_state(grid, private=is_private)
     else:
       try:
         _vb.set_state_raw(grid)
@@ -670,10 +682,9 @@ def _delivery_loop() -> None:
         continue
       else:
         _health_mod.record_success(_health_mod.VESTABOARD_TARGET)
-
-    # New message successfully sent (or DuplicateContentError fell through) —
-    # track whether the board is now showing private content.
-    _board_showing_private = bool(is_private)
+      # Sent, or already showing. Quiet mode leaves the board as it was, so
+      # this only changes when something really reaches it.
+      _board_showing_private = is_private
 
     # Clear idle refresh state before setting up the new hold.
     _idle_refresh_fn = None
@@ -693,7 +704,11 @@ def _delivery_loop() -> None:
         _t: Any = _templates,
         _tr: Any = _truncation,
         _hn: str = _health_name,
+        _private: bool = is_private,
       ) -> None:
+        global _board_showing_private
+        if _private and _public_mod.is_public():
+          return
         # Phase 1: fetch + render — attributed to the integration target.
         try:
           new_vars = getattr(_i, _f)()
@@ -714,12 +729,13 @@ def _delivery_loop() -> None:
 
         # Phase 2: send to the board — attributed to the vestaboard target.
         if _quiet_mod.is_quiet():
-          _quiet_mod.set_virtual_state(_grid)
+          _quiet_mod.set_virtual_state(_grid, private=_private)
           return
         try:
           _vb.set_state_raw(_grid)
         except _vb.DuplicateContentError:
           _health_mod.record_success(_health_mod.VESTABOARD_TARGET)
+          _board_showing_private = _private
         except _vb.BoardLockedError:
           _health_mod.record_locked(_health_mod.VESTABOARD_TARGET)
         except Exception as _e:
@@ -727,6 +743,7 @@ def _delivery_loop() -> None:
           raise
         else:
           _health_mod.record_success(_health_mod.VESTABOARD_TARGET)
+          _board_showing_private = _private
 
       _refresh_fn = _do_refresh
 
@@ -756,10 +773,11 @@ def _delivery_loop() -> None:
 
     # Public mode activated while private content is on the board — drain the
     # queue for the next public message or clear the board.
-    if _board_showing_private and _public_mod.is_public():
+    if _public_mod.is_public() and (_board_showing_private or is_private):
       _idle_refresh_fn = None
       _idle_refresh_interval = None
-      _clear_private_content()
+      if _board_showing_private:
+        _clear_private_content()
       continue
 
     # Hold expired — if this was a refresh-capable integration message, transfer
@@ -860,10 +878,17 @@ class _DropIcalDiff(logging.Filter):
 
 _MAX_WEBHOOK_BODY = 64 * 1024  # 64 KB — generous limit for any webhook payload
 
-# Seconds a single connection may sit idle mid-request before the handler gives
-# up. Without this a stalled socket holds its thread forever; before #590, when
-# the server was single-threaded, it held the *entire* listener forever.
+# Seconds a client gets to send its whole request, and then to accept the
+# response. A total rather than a per-read limit, so sending a little at a time
+# doesn't extend it.
 _WEBHOOK_SOCKET_TIMEOUT = 20
+
+# Connections served at once. Each one uses a thread and a file descriptor, so
+# extra ones are closed to leave enough for the rest of the app.
+_WEBHOOK_MAX_CONNECTIONS = 32
+
+# Seconds between warnings that the listener is full.
+_WEBHOOK_FULL_LOG_INTERVAL = 60
 
 # Concurrent argon2id verifications allowed across all handler threads.
 #
@@ -989,13 +1014,69 @@ def _build_state_payload(refresh: bool = False) -> dict[str, Any]:
   return payload
 
 
+class _DeadlineReader(io.RawIOBase):
+  """Read from a socket until a deadline shared by every read."""
+
+  def __init__(self, sock: socket.socket, seconds: float) -> None:
+    self._sock = sock
+    self._seconds = seconds
+    self._deadline = time.monotonic() + seconds
+
+  def readable(self) -> bool:
+    return True
+
+  def readinto(self, buffer: Any) -> int:
+    remaining = self._deadline - time.monotonic()
+    if remaining <= 0:
+      raise TimeoutError('request took too long to arrive')
+    self._sock.settimeout(remaining)
+    try:
+      return self._sock.recv_into(buffer)
+    finally:
+      # The response is written to the same socket and gets its own full limit.
+      self._sock.settimeout(self._seconds)
+
+
+class _WebhookServer(ThreadingHTTPServer):
+  """Threaded HTTP server that closes connections past a fixed limit."""
+
+  def __init__(self, *args: Any, **kwargs: Any) -> None:
+    self._slots = threading.BoundedSemaphore(_WEBHOOK_MAX_CONNECTIONS)
+    self._full_logged_at: float | None = None
+    super().__init__(*args, **kwargs)
+
+  def process_request(self, request: Any, client_address: Any) -> None:
+    if not self._slots.acquire(blocking=False):
+      now = time.monotonic()
+      if self._full_logged_at is None or now - self._full_logged_at >= _WEBHOOK_FULL_LOG_INTERVAL:
+        self._full_logged_at = now
+        logger.warning('Webhook: %d connections already open, closing new ones', _WEBHOOK_MAX_CONNECTIONS)
+      self.shutdown_request(request)
+      return
+    try:
+      super().process_request(request, client_address)
+    except BaseException:
+      # The thread that would have released the slot never started.
+      self._slots.release()
+      raise
+
+  def process_request_thread(self, request: Any, client_address: Any) -> None:
+    try:
+      super().process_request_thread(request, client_address)
+    finally:
+      self._slots.release()
+
+
 def _make_webhook_handler() -> type:
   """Return a BaseHTTPRequestHandler subclass for the webhook listener."""
 
   class _WebhookHandler(BaseHTTPRequestHandler):
-    # Honoured by socketserver.StreamRequestHandler.setup(); without it a client
-    # that opens a connection and stops sending holds its thread indefinitely.
     timeout = _WEBHOOK_SOCKET_TIMEOUT
+
+    def setup(self) -> None:
+      super().setup()
+      self.rfile.close()
+      self.rfile = io.BufferedReader(_DeadlineReader(self.connection, _WEBHOOK_SOCKET_TIMEOUT))
 
     def do_POST(self) -> None:  # noqa: N802
       # Validate path: must be /webhook/<integration>
@@ -1034,6 +1115,9 @@ def _make_webhook_handler() -> type:
         content_length = min(int(self.headers.get('Content-Length') or 0), _MAX_WEBHOOK_BODY)
       except ValueError:
         content_length = 0
+      if content_length < 0:
+        self._respond(400, 'Invalid Content-Length')
+        return
       body = self.rfile.read(content_length)
       content_type = self.headers.get('Content-Type', '')
       if 'multipart/form-data' in content_type:
@@ -1303,7 +1387,7 @@ def _start_webhook_server() -> None:
   # Threaded so one slow or stalled connection cannot block every other
   # webhook, /health, and /state request. daemon_threads is set by
   # ThreadingHTTPServer, so a wedged handler cannot hold up interpreter exit.
-  server = ThreadingHTTPServer((bind, port), handler)
+  server = _WebhookServer((bind, port), handler)
   threading.Thread(target=server.serve_forever, daemon=True).start()
   logger.info('Webhook listener started on %s:%d', bind, port)
 
