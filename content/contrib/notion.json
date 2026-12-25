@@ -13,7 +13,7 @@
       "templates": [
         {
           "format": [
-            "[W] NOTION",
+            "{header}",
             "{message}"
           ]
         }
