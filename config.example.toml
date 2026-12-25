@@ -91,7 +91,7 @@
 # API token with Read and Write access. Create one in the API tab at
 # https://web.vestaboard.com, or in the mobile app under Settings > Advanced
 # Settings.
-api_key = "your-vestaboard-read-write-api-key"
+api_key = "your-vestaboard-api-token"
 
 [bart]
 # Free API key — register at https://api.bart.gov/api/register.aspx
@@ -257,6 +257,9 @@ api_key = "your-ynab-personal-access-token"
 # Budget UUID — optional if you have only one budget (auto-detected).
 # Find in the YNAB web app URL: app.ynab.com/<budget_id>/budget
 # budget_id = "your-budget-id"
+
+# What to compare net worth with: "month" (default), "ytd" or "year".
+# period = "month"
 
 # [ynab.schedules.net_worth]
 # cron = "15 11 * * *"

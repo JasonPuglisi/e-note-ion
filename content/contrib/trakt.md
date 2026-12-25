@@ -79,7 +79,8 @@ code, restart.
 ## Display
 
 **`calendar`** is the next episode to air from shows you've watched or
-watchlisted, in your `[scheduler].timezone`.
+watchlisted, in your `[scheduler].timezone`. On a Note, a long episode number
+leaves room for the day but not the time: `S51E10 SAT`.
 
 **`next_up`** is the next unwatched episode of your most recently watched show.
 It checks your last five shows and skips episodes that haven't aired.

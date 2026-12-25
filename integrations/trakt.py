@@ -365,8 +365,9 @@ def _canonicalize_movie(movie_data: dict[str, Any]) -> str:
 def get_variables_calendar() -> dict[str, list[list[str]]]:
   """Fetch the next upcoming episode from the user's Trakt calendar.
 
-  Returns variables: show_name, episode_ref (e.g. S01E02), air_day (e.g. MON),
-  air_time (e.g. 20:00), episode_title. All values are uppercased.
+  Returns variables: show_name, episode_ref (e.g. S1E2), air_day (e.g. MON),
+  air_time (e.g. 20:00), episode_title, and airing, a full row of the episode,
+  day and time that drops the time if it doesn't fit. All values are uppercased.
 
   Raises IntegrationDataUnavailableError if the calendar window is empty.
   """
@@ -432,12 +433,16 @@ def get_variables_calendar() -> dict[str, list[list[str]]]:
   local_dt = aired_dt.astimezone(_config_mod.get_timezone())
   air_day = local_dt.strftime('%a').upper()[:3]
   air_time = f'{local_dt.hour:02d}:{local_dt.minute:02d}'
+  airing = f'{episode_ref} {air_day} {air_time}'
+  if _vb.display_len(airing) > _vb.model.cols:
+    airing = f'{episode_ref} {air_day}'
 
   result = {
     'show_name': [[show_name]],
     'episode_ref': [[episode_ref]],
     'air_day': [[air_day]],
     'air_time': [[air_time]],
+    'airing': [[airing]],
     'episode_title': [[episode_title]],
   }
   logger.debug('Trakt: fetched calendar — next episode: %s %s (%s)', show_name, episode_ref, air_day)

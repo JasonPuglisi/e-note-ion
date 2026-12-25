@@ -2,15 +2,17 @@
 #
 # YNAB (You Need A Budget) net worth tracker.
 #
-# Fetches all account balances and transactions since the same calendar day
-# one month ago (clamped to last day for shorter months) from the YNAB API
-# v1 to compute net worth and month-over-month percent change.
+# Fetches all account balances, and transactions since the start of the
+# comparison period, from the YNAB API v1 to compute net worth and its percent
+# change.
 #
 # Required config.toml keys ([ynab]):
 #   api_key   — personal access token (free for all YNAB subscribers)
 #
 # Optional config.toml keys:
 #   budget_id — budget UUID. Omit if you have only one budget (auto-detected).
+#   period    — what to compare with: "month" (the same day last month, default),
+#               "ytd" (since January 1) or "year" (the same day last year).
 
 import calendar
 import logging
@@ -29,6 +31,9 @@ _BASE_URL = 'https://api.ynab.com/v1'
 _CACHE_TTL = 30 * 60
 
 _MAX_STALE = 24 * 3600
+
+# Shown after the change. The default has none, so it looks as it always has.
+_PERIOD_LABELS = {'month': '', 'ytd': ' YTD', 'year': ' 1Y'}
 _cache: CacheEntry | None = None
 _resolved_budget_id: str | None = None
 
@@ -108,8 +113,35 @@ def _same_day_last_month(today: date) -> date:
   return date(year, month, min(today.day, last_day))
 
 
+def _same_day_last_year(today: date) -> date:
+  """Return the same calendar day one year ago. February 29 becomes February 28."""
+  last_day = calendar.monthrange(today.year - 1, today.month)[1]
+  return date(today.year - 1, today.month, min(today.day, last_day))
+
+
+def _period() -> str:
+  """Return the configured comparison period, or 'month' if it's missing or unknown."""
+  import config as _config_mod
+
+  raw = _config_mod.get_optional('ynab', 'period', 'month')
+  period = raw.strip().lower()
+  if period not in _PERIOD_LABELS:
+    logger.warning('YNAB: unknown period %r — using "month". Valid options: %s', raw, ', '.join(_PERIOD_LABELS))
+    return 'month'
+  return period
+
+
+def _period_start(period: str, today: date) -> date:
+  """Return the first day whose transactions count toward the change."""
+  if period == 'ytd':
+    return date(today.year, 1, 1)
+  if period == 'year':
+    return _same_day_last_year(today)
+  return _same_day_last_month(today)
+
+
 def _fmt_pct(delta: int, start: int) -> str:
-  """Format month-over-month change as a percent string.
+  """Format the change over the period as a percent string.
 
   Returns e.g. '+2.6%', '-0.3%', '+0%'. One decimal, drop .0.
   Falls back to '+$0' when prior net worth is zero.
@@ -205,8 +237,9 @@ def get_variables() -> dict[str, list[list[str]]]:
   # Sum all non-closed, non-deleted account balances (milliunits)
   net_worth = sum(a['balance'] for a in accounts_data if not a.get('closed') and not a.get('deleted'))
 
-  # Fetch transactions since the same calendar day one month ago
-  lookback = _same_day_last_month(_config_mod.today()).isoformat()
+  # Fetch transactions since the start of the comparison period
+  period = _period()
+  lookback = _period_start(period, _config_mod.today()).isoformat()
   try:
     txn_resp = fetch_with_retry(
       'GET',
@@ -236,7 +269,7 @@ def get_variables() -> dict[str, list[list[str]]]:
     color = '[R]'
 
   amount_line = _fmt_dollars(net_worth)
-  pct_line = _fmt_pct(period_delta, prior_value)
+  pct_line = _fmt_pct(period_delta, prior_value) + _PERIOD_LABELS[period]
 
   result: dict[str, list[list[str]]] = {
     'header': [[f'{color} NET WORTH']],
