@@ -4,7 +4,7 @@
 #
 # Notion automations send an HTTP POST to the webhook endpoint with a
 # structured payload. This integration parses the payload and formats a
-# display message with a static "[W] NOTION" header row.
+# display message under a header row, "[W] NOTION" unless the payload sets one.
 #
 # No config.toml keys are required for the integration itself. To override
 # hold/timeout/priority for the notification template, add a
@@ -17,6 +17,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+import integrations.vestaboard as _vb
 from scheduler import WebhookMessage
 
 logger = logging.getLogger(__name__)
@@ -25,6 +26,23 @@ logger = logging.getLogger(__name__)
 # Brackets are not in the Vestaboard character set, so [R] cannot render as
 # literal text. Replace with the bare letter so intent is preserved.
 _COLOR_TAG_RE = re.compile(r'\[([ROYGBVWK])\]')
+
+_DEFAULT_HEADER = 'NOTION'
+_DEFAULT_COLOR = '[W]'
+
+# Black is left out because it disappears on a black board.
+_COLORS = {
+  'red': '[R]',
+  'orange': '[O]',
+  'yellow': '[Y]',
+  'green': '[G]',
+  'blue': '[B]',
+  'violet': '[V]',
+  'white': '[W]',
+}
+
+# Far more than any board shows. Stops a huge header from being processed.
+_MAX_HEADER_CHARS = 200
 
 _NOTION_JSON_PATH = Path(__file__).parent.parent / 'content' / 'contrib' / 'notion.json'
 
@@ -67,16 +85,47 @@ def _load_template_config(template_name: str) -> dict[str, Any]:
   return effective
 
 
+def _header_line(properties: dict[str, Any]) -> str:
+  """Return the header row from the optional header and color properties.
+
+  Anything missing, malformed or impossible to show falls back to the default,
+  because a bad header shouldn't cost someone the notification.
+  """
+  color = _DEFAULT_COLOR
+  prop = properties.get('color')
+  select = prop.get('select') if isinstance(prop, dict) else None
+  if isinstance(select, dict):
+    name = str(select.get('name') or '').strip().lower()
+    if name in _COLORS:
+      color = _COLORS[name]
+    elif name:
+      logger.debug('notion: unknown header color, using default')
+
+  text = ''
+  prop = properties.get('header')
+  items = prop.get('rich_text') if isinstance(prop, dict) else None
+  if isinstance(items, list):
+    text = ''.join(str(item.get('plain_text') or '') for item in items if isinstance(item, dict))
+  # Brackets can't be shown, and removing them all stops [R] from becoming a square.
+  text = text[:_MAX_HEADER_CHARS].replace('[', '').replace(']', '')
+  text = _vb._strip_unsupported(' '.join(text.split())).upper()
+
+  # Cut here so a long header keeps to one row, however the message wraps.
+  return _vb.truncate_line(f'{color} {text or _DEFAULT_HEADER}', _vb.model.cols, 'ellipsis')
+
+
 def handle_webhook(payload: dict[str, Any], credential_name: str | None = None) -> WebhookMessage | None:
   """Process a Notion webhook payload and return a WebhookMessage or None.
 
   Expects the Notion automation webhook format, where page data is nested under
-  payload["data"]["properties"]. The integration reads three page properties:
+  payload["data"]["properties"]. The integration reads five page properties:
     message (title, required): body text; newlines produce multiple display lines.
     urgent  (checkbox, optional, default false): if true, interrupt the current hold.
     tag     (select, optional, default "notion"): deduplication key — queued messages
             with the same namespaced tag are replaced by this one. Set to "" to
             disable superseding entirely.
+    header  (text, optional, default "NOTION"): the header row's text.
+    color   (select, optional, default white): the header's square. See _COLORS.
 
   credential_name identifies the named credential that authenticated this request.
 
@@ -124,7 +173,7 @@ def handle_webhook(payload: dict[str, Any], credential_name: str | None = None) 
     )
     data_out: dict[str, Any] = {
       'templates': cfg['templates'],
-      'variables': {'message': [message_lines]},
+      'variables': {'header': [[_header_line(properties)]], 'message': [message_lines]},
       'truncation': cfg['truncation'],
     }
     if cfg['private']:

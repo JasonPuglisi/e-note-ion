@@ -36,13 +36,15 @@ It doesn't need to be in `content_enabled`.
 
 ### 2. Set up the database
 
-The board reads three properties, by exact name:
+The board reads five properties, by exact name:
 
 | Property | Type | Required | What it does |
 |---|---|---|---|
 | `message` | Title | Yes | The text to show |
 | `urgent` | Checkbox | No | When checked, replaces ordinary content right away |
 | `tag` | Select | No | A new notification replaces a waiting one with the same tag. Untagged ones replace each other |
+| `header` | Text | No | Replaces `NOTION` at the top. Up to 13 characters fit on a Note and 20 on a Flagship |
+| `color` | Select | No | The header's square: `red`, `orange`, `yellow`, `green`, `blue`, `violet` or `white` (default) |
 
 ### 3. Add the automation
 
@@ -50,11 +52,15 @@ The board reads three properties, by exact name:
 2. Add the **Send webhook** action.
 3. URL: `https://<your-host>/webhook/notion`
 4. Add a custom header: `X-Webhook-Secret` with your secret.
-5. Choose the `message`, `urgent` and `tag` properties to send.
+5. Choose the properties to send: `message`, and any of the others you use.
 
 If a webhook fails, Notion pauses the automation until you turn it back on.
 
 ## Display
+
+The header is `[W] NOTION` unless you set `header` or `color`. Use them to show
+how serious something is, or which automation sent it: `[R] ALERT`, `[G] DEPLOY`.
+A long header is cut with `...`, and an unknown color shows as white.
 
 Each line of the message starts a new row, and a long one wraps onto the next.
 There are two rows for the message on a Note and five on a Flagship. If it needs
@@ -92,7 +98,9 @@ Any client can use the endpoint if it sends the same shape as Notion:
     "properties": {
       "message": {"title": [{"plain_text": "Deploy failed\nCheck the logs"}]},
       "urgent": {"checkbox": true},
-      "tag": {"select": {"name": "deploys"}}
+      "tag": {"select": {"name": "deploys"}},
+      "header": {"rich_text": [{"plain_text": "Alert"}]},
+      "color": {"select": {"name": "red"}}
     }
   }
 }

@@ -42,7 +42,7 @@ def _mock_config() -> Generator[None, None, None]:
 def test_valid_message_returns_webhook_message() -> None:
   result = notion.handle_webhook(_make_payload('task completed'))
   assert isinstance(result, WebhookMessage)
-  assert result.data['variables'] == {'message': [['TASK COMPLETED']]}
+  assert result.data['variables'] == {'header': [['[W] NOTION']], 'message': [['TASK COMPLETED']]}
 
 
 def test_message_uppercased() -> None:
@@ -162,6 +162,72 @@ def test_config_override_applied() -> None:
   assert isinstance(result, WebhookMessage)
   assert result.hold == 60
   assert result.priority == 9
+
+
+# --- header and color ---
+
+
+def _header_row(monkeypatch: pytest.MonkeyPatch, properties: dict[str, Any]) -> str:
+  """Render a message with extra properties on a Note and return its first row."""
+  monkeypatch.setattr(_vb, 'model', _vb.VestaboardModel.NOTE)
+  payload = _make_payload('all good')
+  payload['data']['properties'].update(properties)
+  result = notion.handle_webhook(payload)
+  assert isinstance(result, WebhookMessage)
+  grid = _vb.render(result.data['templates'], result.data['variables'], result.data['truncation'])
+  rows = [row.rstrip() for row in _vb.render_grid_text(grid).splitlines()]
+  assert rows[1:] == ['ALL GOOD', '']  # the header never takes a second row
+  return rows[0]
+
+
+def _text(*parts: Any) -> dict[str, Any]:
+  return {'type': 'rich_text', 'rich_text': [{'type': 'text', 'plain_text': part} for part in parts]}
+
+
+def _select(name: Any) -> dict[str, Any]:
+  return {'type': 'select', 'select': {'name': name}}
+
+
+@pytest.mark.parametrize(
+  'properties,expected',
+  [
+    ({}, 'W NOTION'),
+    ({'header': _text('Alert'), 'color': _select('red')}, 'R ALERT'),
+    ({'header': _text('Deploy')}, 'W DEPLOY'),
+    ({'color': _select('green')}, 'G NOTION'),
+    ({'color': _select(' Violet ')}, 'V NOTION'),
+    ({'header': _text('Dep', 'loy')}, 'W DEPLOY'),
+    # Nothing to show
+    ({'header': _text()}, 'W NOTION'),
+    ({'header': _text('  \n ')}, 'W NOTION'),
+    ({'header': _text('日本語')}, 'W NOTION'),
+    ({'color': {'type': 'select', 'select': None}}, 'W NOTION'),
+    ({'color': _select('black')}, 'W NOTION'),
+    ({'color': _select('[R]')}, 'W NOTION'),
+    # Has to stay on one row, with one square
+    ({'header': _text('Two\nlines')}, 'W TWO LINES'),
+    ({'header': _text('Thirteen char')}, 'W THIRTEEN CHAR'),
+    ({'header': _text('Production deploy')}, 'W PRODUCTION...'),
+    ({'header': _text('x' * 60_000)}, 'W XXXXXXXXXX...'),
+    ({'header': _text('[R] alert')}, 'W R ALERT'),
+    ({'header': _text('[[R]] alert')}, 'W R ALERT'),
+    ({'header': _text('{message}')}, 'W MESSAGE'),
+  ],
+)
+def test_header_row(monkeypatch: pytest.MonkeyPatch, properties: dict[str, Any], expected: str) -> None:
+  assert _header_row(monkeypatch, properties) == expected
+
+
+@pytest.mark.parametrize(
+  'bad', [None, 'red', 5, [], {}, {'rich_text': 'x', 'select': 'x'}, {'rich_text': [None, 'x', {}]}]
+)
+def test_malformed_header_and_color_use_the_default(monkeypatch: pytest.MonkeyPatch, bad: Any) -> None:
+  assert _header_row(monkeypatch, {'header': bad, 'color': bad}) == 'W NOTION'
+
+
+@pytest.mark.parametrize('name', [5, ['red'], {'a': 1}, None])
+def test_malformed_color_name_uses_the_default(monkeypatch: pytest.MonkeyPatch, name: Any) -> None:
+  assert _header_row(monkeypatch, {'color': _select(name)}) == 'W NOTION'
 
 
 # --- Color tag handling ---
