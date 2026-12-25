@@ -20,6 +20,7 @@ from typing import Any
 
 import requests
 
+import integrations.vestaboard as _vb
 from exceptions import IntegrationDataUnavailableError
 from integrations.http import CacheEntry, fetch_with_retry, user_agent
 
@@ -212,7 +213,9 @@ def _fmt_wind(value: float, units: str) -> str:
 def get_variables() -> dict[str, list[list[str]]]:
   """Fetch current weather and return a variables dict for template rendering.
 
-  Returns keys: city, condition, temp, feels_like, high, low, wind, precip.
+  Returns keys: city, condition, temp, feels_like, high, low, wind, precip, and
+  temps, a full row of the current temperature, high and low that drops the low
+  if it doesn't fit.
   Each value is a single-option list (no randomness — data is always current).
 
   The geocoding result is cached in-process on first call. The canonical city
@@ -289,13 +292,21 @@ def get_variables() -> dict[str, list[list[str]]]:
   precip_raw = current.get('precipitation_probability')
   precip = f'{round(precip_raw)}%' if precip_raw is not None else '0%'
 
+  temp = _fmt_temp(current['temperature_2m'], units)
+  high = str(round(daily['temperature_2m_max'][0]))
+  low = str(round(daily['temperature_2m_min'][0]))
+  temps = f'{temp} H:{high} L:{low}'
+  if _vb.display_len(temps) > _vb.model.cols:
+    temps = f'{temp} H:{high}'
+
   result = {
     'city': [[canonical_city]],
     'condition': [[condition]],
-    'temp': [[_fmt_temp(current['temperature_2m'], units)]],
+    'temp': [[temp]],
     'feels_like': [[_fmt_temp(current['apparent_temperature'], units)]],
-    'high': [[str(round(daily['temperature_2m_max'][0]))]],
-    'low': [[str(round(daily['temperature_2m_min'][0]))]],
+    'high': [[high]],
+    'low': [[low]],
+    'temps': [[temps]],
     'wind': [[_fmt_wind(current['wind_speed_10m'], units)]],
     'precip': [[precip]],
   }

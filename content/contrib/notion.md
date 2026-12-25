@@ -56,10 +56,10 @@ If a webhook fails, Notion pauses the automation until you turn it back on.
 
 ## Display
 
-Each line of the message gets one row. A line that's too long is cut with `...`,
-not wrapped, so keep lines to 15 characters on a Note or 22 on a Flagship. Lines
-past the bottom of the board are dropped. Color codes aren't interpreted: `[R]`
-shows as `R`.
+Each line of the message starts a new row, and a long one wraps onto the next.
+There are two rows for the message on a Note and five on a Flagship. If it needs
+more, the end is cut with `...`. Color codes aren't interpreted: `[R]` shows as
+`R`.
 
 ## Schedule
 

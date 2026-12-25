@@ -21,6 +21,7 @@ from datetime import datetime, timezone
 import requests
 import urllib3
 
+import integrations.vestaboard as _vb
 from exceptions import IntegrationDataUnavailableError
 from integrations.http import CacheEntry, cached_fallback, fetch_with_retry
 
@@ -157,8 +158,13 @@ def get_variables() -> dict[str, list[list[str]]]:
     total_num, total_unit = _fmt_size(int(total) * 1000)
     if used_unit == total_unit:
       capacity_line = f'{used_num} / {total_num} {total_unit}'
+      compact_line = f'{used_num}/{total_num} {total_unit}'
     else:
       capacity_line = f'{used_num} {used_unit} / {total_num} {total_unit}'
+      compact_line = f'{used_num}{used_unit} / {total_num}{total_unit}'
+    # A row that wraps pushes uptime off a Note.
+    if _vb.display_len(capacity_line) > _vb.model.cols:
+      capacity_line = compact_line
   else:
     capacity_line = ''
 
