@@ -303,7 +303,8 @@ def get_credentials(integration_name: str) -> dict[str, dict[str, Any]]:
       friends = msg_creds.get('friend', {})
       if isinstance(friends, dict):
         for friend_name, friend_data in friends.items():
-          if isinstance(friend_data, dict):
+          # 'admin' always means the owner's credential, never a friend's.
+          if isinstance(friend_data, dict) and friend_name != 'admin':
             result[friend_name] = friend_data
     return result
 

@@ -4,6 +4,7 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 from queue import Empty
+from types import SimpleNamespace
 from typing import Any, Generator
 from unittest.mock import MagicMock, patch
 
@@ -2921,6 +2922,129 @@ def test_board_showing_private_set_true_on_private_send() -> None:
     with pytest.raises(KeyboardInterrupt):
       _mod.worker()
   assert _mod._board_showing_private is True
+
+
+# --- public mode and quiet mode together ---
+
+
+@pytest.fixture
+def modes(monkeypatch: pytest.MonkeyPatch) -> Any:
+  """Start awake, not public, with public content on the board. Restores everything after."""
+  import public as public_mod
+  import quiet as quiet_mod
+
+  public_mod._changed.clear()
+  monkeypatch.setattr(public_mod, '_public', False)
+  monkeypatch.setattr(quiet_mod, '_active', False)
+  monkeypatch.setattr(quiet_mod, '_virtual_state', None)
+  monkeypatch.setattr(quiet_mod, '_virtual_private', False)
+  monkeypatch.setattr(_mod, '_board_showing_private', False)
+  yield SimpleNamespace(public=public_mod, quiet=quiet_mod)
+  public_mod._changed.clear()
+
+
+_HELD_GRID = [[8, 5, 12, 12, 15] + [0] * 10] * 3
+
+
+@pytest.mark.parametrize('private', [True, False])
+@pytest.mark.parametrize('public', [True, False])
+def test_worker_wake_respects_public_mode(modes: Any, private: bool, public: bool) -> None:
+  modes.quiet.set_virtual_state(_HELD_GRID, private=private)
+  modes.public._public = public
+  with (
+    patch.object(_mod, 'pop_valid_message', side_effect=KeyboardInterrupt()),
+    patch('integrations.vestaboard.set_state_raw') as mock_raw,
+  ):
+    with pytest.raises(KeyboardInterrupt):
+      _mod.worker()
+  dropped = private and public
+  assert mock_raw.call_count == (0 if dropped else 1)
+  assert _mod._board_showing_private is (private and not dropped)
+  assert modes.quiet.get_virtual_state() is None
+
+
+@pytest.mark.parametrize('private', [True, False])
+def test_do_hold_wake_respects_public_mode(modes: Any, hold_clock: HoldClock, private: bool) -> None:
+  modes.quiet._active = True
+  modes.quiet.set_virtual_state(_HELD_GRID, private=private)
+  modes.public._public = True
+  _mod._hold_interrupt.clear()
+  hold_clock.schedule(1.0, lambda: setattr(modes.quiet, '_active', False))
+  with patch('integrations.vestaboard.set_state_raw') as mock_raw:
+    _mod._do_hold(_make_message(priority=5, hold=3), min_hold=0)
+  assert mock_raw.call_count == (0 if private else 1)
+  assert modes.quiet.get_virtual_state() is None
+
+
+def test_do_hold_breaks_on_public_activation_with_held_back_private_message(modes: Any, hold_clock: HoldClock) -> None:
+  message = _make_message(priority=5, hold=10)
+  message.data['private'] = True
+  modes.quiet._active = True
+  _mod._hold_interrupt.clear()
+  hold_clock.schedule(1.0, modes.public._changed.set)
+  start = time.monotonic()
+  _mod._do_hold(message, min_hold=0)
+  assert time.monotonic() - start < 5
+
+
+@pytest.mark.parametrize('on_board', [True, False])
+def test_quiet_message_does_not_change_what_the_board_shows(modes: Any, on_board: bool) -> None:
+  """A message held back by quiet mode leaves the real board as it was."""
+  _mod._board_showing_private = on_board
+  modes.quiet._active = True
+  msg = _make_worker_msg(scheduled_at=time.monotonic(), timeout=3600)
+  msg.data['private'] = not on_board
+  with (
+    patch.object(_mod, 'pop_valid_message', side_effect=[msg, KeyboardInterrupt()]),
+    patch('integrations.vestaboard.set_state_raw') as mock_raw,
+    patch.object(_mod, '_do_hold'),
+  ):
+    with pytest.raises(KeyboardInterrupt):
+      _mod.worker()
+  mock_raw.assert_not_called()
+  assert _mod._board_showing_private is on_board
+  assert modes.quiet.pop_virtual_state()[1] is not on_board
+
+
+def test_clear_private_content_blanks_a_quiet_board_with_public_messages_queued(modes: Any) -> None:
+  modes.quiet._active = True
+  _mod._board_showing_private = True
+  _mod._queue.put(_make_worker_msg(scheduled_at=time.monotonic(), timeout=3600))
+  with patch('integrations.vestaboard.set_state_raw') as mock_raw:
+    _mod._clear_private_content()
+  assert all(c == 0 for row in mock_raw.call_args[0][0] for c in row)
+  assert _mod._board_showing_private is False
+  assert _mod._queue.get_nowait().name == 'test'
+
+
+@pytest.mark.parametrize('duplicate', [True, False])
+def test_refresh_of_private_content_respects_public_mode(modes: Any, duplicate: bool) -> None:
+  import integrations.vestaboard as vb
+
+  msg = _make_integration_msg_with_refresh(30)
+  msg.data['private'] = True
+  mock_integration = MagicMock()
+  mock_integration.get_variables.return_value = {'greeting': [['HELLO']]}
+  refreshes: list[Any] = []
+  with (
+    patch.object(_mod, 'pop_valid_message', side_effect=[msg, KeyboardInterrupt()]),
+    patch.object(_mod, '_get_integration', return_value=mock_integration),
+    patch('integrations.vestaboard.set_state_raw', side_effect=vb.DuplicateContentError('dup') if duplicate else None),
+    patch.object(_mod, '_do_hold', side_effect=lambda *a, refresh_fn, **kw: refreshes.append(refresh_fn)),
+  ):
+    # Quiet when it arrived, so nothing private has reached the board yet.
+    modes.quiet._active = True
+    with pytest.raises(KeyboardInterrupt):
+      _mod.worker()
+    modes.quiet._active = False
+    assert _mod._board_showing_private is False
+    refreshes[0]()
+    assert _mod._board_showing_private is True
+
+  modes.public._public = True
+  with patch('integrations.vestaboard.set_state_raw') as mock_raw:
+    refreshes[0]()
+  mock_raw.assert_not_called()
 
 
 # --- _make_gated_enqueue ---

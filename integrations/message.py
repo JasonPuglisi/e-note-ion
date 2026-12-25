@@ -3,13 +3,13 @@
 # Friend message integration — displays ad-hoc messages from registered friends.
 #
 # Friends send messages via iOS Shortcuts or any HTTP client. Each friend has a
-# unique per-scoped secret registered by the board owner using the main webhook
+# unique per-scoped secret registered by the board owner using the admin
 # secret. Messages are identified by their credential name and displayed with
 # the friend's configured name and color.
 #
 # Two actions are handled:
 #   message  (default) — post a message; requires a registered friend credential
-#   register           — register a new friend; requires any named credential
+#   register           — register a new friend; requires the admin credential
 #
 # See content/contrib/message.md for setup instructions and iOS Shortcut templates.
 
@@ -22,6 +22,9 @@ from typing import Any
 from scheduler import WebhookMessage
 
 logger = logging.getLogger(__name__)
+
+# The owner's credential, [webhook.credentials.message.admin].
+_ADMIN = 'admin'
 
 # Matches color tags like [R], [G], etc. in user-supplied text.
 # Brackets are not in the Vestaboard character set, so [R] cannot render as
@@ -116,8 +119,8 @@ def handle_webhook(
   For message posting: credential_name must identify a registered friend with a
   [message.friends.<name>] config entry. Unauthenticated posts are rejected.
 
-  For registration ('action': 'register'): any named credential (non-None)
-  may register friends. Returns None always for registration (no display message;
+  For registration ('action': 'register'): only the admin credential may
+  register friends. Returns None always for registration (no display message;
   the admin Shortcut presents the passphrase to the user directly).
 
   Returns a WebhookMessage for message posts, None for registration or on any error.
@@ -179,7 +182,7 @@ def _handle_register(
   payload: dict[str, Any],
   credential_name: str | None,
 ) -> None:
-  """Register a new friend credential. Any named credential may call this.
+  """Register a new friend credential. Only the admin may call this.
 
   Expects payload fields:
     name         (str, required): friend's name; spaces→hyphens, lowercased; shown on board (uppercased)
@@ -193,14 +196,16 @@ def _handle_register(
 
   import config as _config_mod
 
-  # Require an authenticated named credential.
-  if credential_name is None:
-    logger.warning('message: registration rejected: must use a named credential')
+  if credential_name != _ADMIN:
+    logger.warning('message: registration rejected: must use the admin credential')
     return None
 
   name = re.sub(r'\s+', '-', str(payload.get('name', '')).strip().lower())
   if not name or not re.match(r'^[a-z0-9][a-z0-9_-]*$', name):
     logger.warning('message: registration rejected: invalid or missing name %r', name)
+    return None
+  if name == _ADMIN:
+    logger.warning('message: registration rejected: the name %r is reserved', name)
     return None
 
   color_raw = str(payload.get('color', 'W')).strip()
