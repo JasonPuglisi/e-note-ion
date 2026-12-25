@@ -91,7 +91,7 @@
 # API token with Read and Write access. Create one in the API tab at
 # https://web.vestaboard.com, or in the mobile app under Settings > Advanced
 # Settings.
-api_key = "your-vestaboard-read-write-api-key"
+api_key = "your-vestaboard-api-token"
 
 [bart]
 # Free API key — register at https://api.bart.gov/api/register.aspx

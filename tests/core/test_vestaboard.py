@@ -561,7 +561,7 @@ def test_get_headers_uses_config_key(monkeypatch: pytest.MonkeyPatch) -> None:
 
   monkeypatch.setattr(_config_mod, '_config', {'vestaboard': {'api_key': 'my-test-key'}})
   headers = vb._get_headers()  # noqa: SLF001
-  assert headers['X-Vestaboard-Read-Write-Key'] == 'my-test-key'
+  assert headers['X-Vestaboard-Token'] == 'my-test-key'
   assert headers['Content-Type'] == 'application/json'
 
 
@@ -608,7 +608,7 @@ def test_get_state_passes_auth_header(monkeypatch: pytest.MonkeyPatch) -> None:
   with patch('integrations.vestaboard.requests.get', return_value=mock_resp) as mock_get:
     vb.get_state()
   _, kwargs = mock_get.call_args
-  assert kwargs['headers']['X-Vestaboard-Read-Write-Key'] == 'sentinel-key'
+  assert kwargs['headers']['X-Vestaboard-Token'] == 'sentinel-key'
 
 
 # --- set_state ---
@@ -720,7 +720,7 @@ def test_set_state_passes_auth_header(monkeypatch: pytest.MonkeyPatch) -> None:
   with patch('integrations.vestaboard.requests.post', return_value=mock_resp) as mock_post:
     vb.set_state([{'format': ['HELLO']}], {})
   _, kwargs = mock_post.call_args
-  assert kwargs['headers']['X-Vestaboard-Read-Write-Key'] == 'sentinel-key'
+  assert kwargs['headers']['X-Vestaboard-Token'] == 'sentinel-key'
 
 
 def test_set_state_retries_on_429_then_succeeds(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -7,9 +7,9 @@
 # Set the module-level `model` variable before making any calls to select the
 # board type. It defaults to VestaboardModel.NOTE.
 #
-# The Read/Write API lives at https://rw.vestaboard.com. Both GET and POST
-# use the X-Vestaboard-Read-Write-Key header for authentication. A POST body
-# is a raw JSON array-of-arrays of integer character codes with no wrapper key.
+# The Cloud API lives at https://cloud.vestaboard.com. Both GET and POST use the
+# X-Vestaboard-Token header for authentication. A POST body is a raw JSON
+# array-of-arrays of integer character codes with no wrapper key.
 
 import json
 import logging
@@ -27,7 +27,7 @@ logger = logging.getLogger(__name__)
 
 # --- API configuration ---
 
-_HOST = 'https://rw.vestaboard.com'
+_HOST = 'https://cloud.vestaboard.com'
 
 
 def _get_headers() -> dict[str, str | bytes]:
@@ -40,7 +40,7 @@ def _get_headers() -> dict[str, str | bytes]:
 
   api_key = _config_mod.get('vestaboard', 'api_key')
   return {
-    'X-Vestaboard-Read-Write-Key': api_key,
+    'X-Vestaboard-Token': api_key,
     'Content-Type': 'application/json',
   }
 
