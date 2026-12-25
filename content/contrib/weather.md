@@ -32,12 +32,14 @@ region and country that matched.
 
 ## Display
 
+When the temperatures don't fit on a Note, the low is left out: `-12C H:-10`.
+
 The city name comes from the weather service, so small differences in how you
 typed it don't matter. If the service can't be reached, the last forecast is used
 for up to 4 hours.
 
-Your own templates can also use `{feels_like}`, `{wind}` and `{precip}` (chance
-of rain) from this integration. See
+Your own templates can use `{temps}` for that whole row, or `{temp}`, `{high}`,
+`{low}`, `{feels_like}`, `{wind}` and `{precip}` (chance of rain) separately. See
 [integration templates](../README.md#integration-templates).
 
 ## Schedule

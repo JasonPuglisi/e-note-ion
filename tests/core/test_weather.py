@@ -95,7 +95,7 @@ def _mock_forecast(
 def test_get_variables_imperial_returns_expected_keys(weather_config_imperial: None) -> None:
   with patch('integrations.weather.fetch_with_retry', side_effect=[_mock_geocode(), _mock_forecast()]):
     result = weather.get_variables()
-  assert set(result.keys()) == {'city', 'condition', 'temp', 'feels_like', 'high', 'low', 'wind', 'precip'}
+  assert set(result.keys()) == {'city', 'condition', 'temp', 'feels_like', 'high', 'low', 'temps', 'wind', 'precip'}
 
 
 def test_get_variables_imperial_temp_uses_f_suffix(weather_config_imperial: None) -> None:
@@ -314,20 +314,33 @@ def test_get_variables_metric_high_low_no_unit(weather_config_metric: None) -> N
   assert result['low'][0][0] == '13'
 
 
-def test_get_variables_high_low_three_digit_fits_note_cols(weather_config_imperial: None) -> None:
-  """Three-digit high/low temps must fit within Note's column width after rendering."""
+@pytest.mark.parametrize(
+  'temp,high,low,model,expected',
+  [
+    (17.0, 20.0, 12.0, vb.VestaboardModel.NOTE, '17C H:20 L:12'),
+    (102.0, 108.0, 85.0, vb.VestaboardModel.NOTE, '102C H:108 L:85'),
+    (-12.0, -10.0, -20.0, vb.VestaboardModel.NOTE, '-12C H:-10'),
+    (-12.0, -10.0, -20.0, vb.VestaboardModel.FLAGSHIP, '-12C H:-10 L:-20'),
+  ],
+)
+def test_temps_row_drops_the_low_when_it_does_not_fit(
+  weather_config_metric: None,
+  monkeypatch: pytest.MonkeyPatch,
+  temp: float,
+  high: float,
+  low: float,
+  model: vb.VestaboardModel,
+  expected: str,
+) -> None:
+  monkeypatch.setattr(vb, 'model', model)
   with patch(
     'integrations.weather.fetch_with_retry',
-    side_effect=[_mock_geocode(), _mock_forecast(temp=102.0, high=108.0, low=85.0)],
+    side_effect=[_mock_geocode(), _mock_forecast(temp=temp, high=high, low=low)],
   ):
     result = weather.get_variables()
-  temp = result['temp'][0][0]
-  high = result['high'][0][0]
-  low = result['low'][0][0]
-  rendered = f'{temp} H:{high} L:{low}'
-  assert vb.display_len(rendered) <= vb.VestaboardModel.NOTE.cols, (
-    f'{rendered!r} is {vb.display_len(rendered)} chars, exceeds {vb.VestaboardModel.NOTE.cols}'
-  )
+  assert result['temps'] == [[expected]]
+  # Templates that use the separate values still get all of them.
+  assert result['low'] == [[str(round(low))]]
 
 
 def test_wmo_condition_clear() -> None:

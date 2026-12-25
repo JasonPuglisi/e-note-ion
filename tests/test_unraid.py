@@ -8,6 +8,7 @@ import pytest
 import requests as _requests
 
 import integrations.unraid as unraid
+import integrations.vestaboard as _vb
 from exceptions import IntegrationDataUnavailableError
 from integrations.http import CacheEntry
 
@@ -129,6 +130,33 @@ def test_get_variables_normal(monkeypatch: pytest.MonkeyPatch) -> None:
   uptime_str = result['uptime'][0][0]
   assert uptime_str.startswith('UP 3M 2D')
   unraid._cache = None
+
+
+@pytest.mark.parametrize(
+  'used_kb,total_kb,model,expected',
+  [
+    ('105500000000', '144200000000', _vb.VestaboardModel.NOTE, '105.5/144.2 TB'),
+    ('105500000000', '144200000000', _vb.VestaboardModel.FLAGSHIP, '105.5 / 144.2 TB'),
+    ('999900000', '1200000000', _vb.VestaboardModel.NOTE, '999.9GB / 1.2TB'),
+  ],
+)
+def test_capacity_is_tightened_only_when_it_does_not_fit(
+  monkeypatch: pytest.MonkeyPatch, used_kb: str, total_kb: str, model: _vb.VestaboardModel, expected: str
+) -> None:
+  import config as _config_mod
+
+  monkeypatch.setattr(_config_mod, '_config', _patched_config())
+  monkeypatch.setattr(_vb, 'model', model)
+  monkeypatch.setattr(unraid, '_cache', None)
+
+  data = _normal_data(used_kb=used_kb, total_kb=total_kb)
+  with patch('integrations.unraid.fetch_with_retry', return_value=_graphql_response(data)):
+    result = unraid.get_variables()
+
+  assert result['capacity'] == [[expected]]
+  # Uptime keeps the third row, because capacity stays on one.
+  grid = _vb.render([{'format': ['{header}', '{capacity}', '{uptime}']}], result)
+  assert _vb.render_grid_text(grid).splitlines()[2].startswith('UP')
 
 
 def test_get_variables_array_stopped(monkeypatch: pytest.MonkeyPatch) -> None:

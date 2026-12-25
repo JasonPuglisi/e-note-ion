@@ -24,7 +24,7 @@ def test_get_variables_returns_expected_keys(monkeypatch: pytest.MonkeyPatch) ->
 
   result = weather.get_variables()
 
-  expected_keys = {'city', 'condition', 'temp', 'feels_like', 'high', 'low', 'wind', 'precip'}
+  expected_keys = {'city', 'condition', 'temp', 'feels_like', 'high', 'low', 'temps', 'wind', 'precip'}
   assert set(result.keys()) == expected_keys
 
   for key in expected_keys:

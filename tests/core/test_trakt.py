@@ -985,6 +985,34 @@ def test_get_variables_calendar_returns_expected_vars(
   assert re.match(r'^\d{2}:\d{2}$', result['air_time'][0][0])
 
 
+@pytest.mark.parametrize(
+  'season,number,model,expected',
+  [
+    (12, 3, vb.VestaboardModel.NOTE, r'S12E3 [A-Z]{3} \d{2}:\d{2}'),
+    (51, 10, vb.VestaboardModel.NOTE, r'S51E10 [A-Z]{3}'),
+    (51, 10, vb.VestaboardModel.FLAGSHIP, r'S51E10 [A-Z]{3} \d{2}:\d{2}'),
+  ],
+)
+def test_calendar_airing_row_drops_the_time_when_it_does_not_fit(
+  config_with_tokens: Path,
+  monkeypatch: pytest.MonkeyPatch,
+  season: int,
+  number: int,
+  model: vb.VestaboardModel,
+  expected: str,
+) -> None:
+  monkeypatch.setattr(vb, 'model', model)
+  entry = _CALENDAR_RESPONSE[0]
+  mock_response = MagicMock(status_code=200)
+  mock_response.json.return_value = [{**entry, 'episode': {**entry['episode'], 'season': season, 'number': number}}]
+
+  with patch('integrations.trakt.fetch_with_retry', return_value=mock_response):
+    result = trakt.get_variables_calendar()
+
+  assert re.fullmatch(expected, result['airing'][0][0])
+  assert re.fullmatch(r'\d{2}:\d{2}', result['air_time'][0][0])
+
+
 def test_get_variables_calendar_empty_raises_unavailable(
   config_with_tokens: Path,
 ) -> None:
