@@ -3,7 +3,7 @@
 Run with: uv run pytest -m integration
 
 Required env vars:
-  VESTABOARD_VIRTUAL_API_KEY — Read/Write key for a virtual Vestaboard
+  VESTABOARD_VIRTUAL_API_KEY — API key for a virtual Vestaboard
                                (use a virtual board, not a physical one)
 """
 
@@ -34,6 +34,22 @@ def test_set_state_real_api(require_env: None, monkeypatch: pytest.MonkeyPatch) 
     # accepted — the board just already shows this exact content. That's a
     # pass for a write-path smoke test, so don't let it flake the suite.
     pass
+
+
+@pytest.mark.integration
+@pytest.mark.require_env('VESTABOARD_VIRTUAL_API_KEY')
+def test_blank_board_real_api(require_env: None, monkeypatch: pytest.MonkeyPatch) -> None:
+  """A blank grid clears the board, which public mode relies on.
+
+  Vestaboard's docs say blank messages aren't accepted, so this would catch the
+  API starting to enforce that.
+  """
+  monkeypatch.setattr(_config_mod, '_config', {'vestaboard': {'api_key': os.environ['VESTABOARD_VIRTUAL_API_KEY']}})
+
+  try:
+    vb.set_state_raw([[0] * vb.model.cols for _ in range(vb.model.rows)])
+  except vb.DuplicateContentError:
+    pass  # already blank, so the API accepted it earlier
 
 
 @pytest.mark.integration
