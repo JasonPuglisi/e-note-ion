@@ -119,6 +119,61 @@ def test_same_day_last_month(today: date, expected: date) -> None:
 
 
 # ---------------------------------------------------------------------------
+# period
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+  'period,today,expected',
+  [
+    ('month', date(2026, 4, 27), date(2026, 3, 27)),
+    ('ytd', date(2026, 4, 27), date(2026, 1, 1)),
+    ('ytd', date(2026, 1, 1), date(2026, 1, 1)),
+    ('year', date(2026, 4, 27), date(2025, 4, 27)),
+    ('year', date(2024, 2, 29), date(2023, 2, 28)),  # no leap day last year
+  ],
+)
+def test_period_start(period: str, today: date, expected: date) -> None:
+  assert ynab._period_start(period, today) == expected
+
+
+@pytest.mark.parametrize(
+  'configured,since,delta,warns',
+  [
+    (None, '2026-08-21', '+25%', False),
+    ('month', '2026-08-21', '+25%', False),
+    ('ytd', '2026-01-01', '+25% YTD', False),
+    ('year', '2025-09-21', '+25% 1Y', False),
+    (' YTD ', '2026-01-01', '+25% YTD', False),
+    ('decade', '2026-08-21', '+25%', True),
+    (12, '2026-08-21', '+25%', True),
+  ],
+)
+def test_period_sets_lookback_and_label(
+  monkeypatch: pytest.MonkeyPatch,
+  caplog: pytest.LogCaptureFixture,
+  sydney_midnight: None,
+  configured: object,
+  since: str,
+  delta: str,
+  warns: bool,
+) -> None:
+  import config as _config_mod
+
+  cfg = _patched_config()
+  if configured is not None:
+    cfg['ynab']['period'] = configured
+  monkeypatch.setattr(_config_mod, '_config', cfg)
+  monkeypatch.setattr(ynab, '_cache', None)
+  monkeypatch.setattr(ynab, '_resolved_budget_id', None)
+  with patch('integrations.ynab.fetch_with_retry', _mock_fetch([_account(125_000)], [_txn(25_000)])) as fetch:
+    result = ynab.get_variables()
+  assert fetch.call_args.kwargs['params']['since_date'] == since
+  assert result['delta'] == [[delta]]
+  assert ('unknown period' in caplog.text) is warns
+
+
+# ---------------------------------------------------------------------------
 # _fmt_pct
 # ---------------------------------------------------------------------------
 
