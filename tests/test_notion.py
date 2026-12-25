@@ -4,6 +4,7 @@ from unittest.mock import patch
 import pytest
 
 import integrations.notion as notion
+import integrations.vestaboard as _vb
 from scheduler import WebhookMessage
 
 
@@ -54,6 +55,22 @@ def test_multiline_message_splits_on_newlines() -> None:
   result = notion.handle_webhook(_make_payload('line one\nline two\nline three'))
   assert isinstance(result, WebhookMessage)
   assert result.data['variables']['message'] == [['LINE ONE', 'LINE TWO', 'LINE THREE']]
+
+
+@pytest.mark.parametrize(
+  'message,expected',
+  [
+    ('Task completed: Q1 planning', ['TASK COMPLETED:', 'Q1 PLANNING']),
+    ('Deploy done\nAll green', ['DEPLOY DONE', 'ALL GREEN']),
+    ('Task completed: Q1 planning\nBy the team', ['TASK COMPLETED:', 'Q1 PLANNING...']),
+  ],
+)
+def test_long_lines_wrap_on_a_note(monkeypatch: pytest.MonkeyPatch, message: str, expected: list[str]) -> None:
+  monkeypatch.setattr(_vb, 'model', _vb.VestaboardModel.NOTE)
+  result = notion.handle_webhook(_make_payload(message))
+  assert isinstance(result, WebhookMessage)
+  grid = _vb.render(result.data['templates'], result.data['variables'], result.data['truncation'])
+  assert [row.rstrip() for row in _vb.render_grid_text(grid).splitlines()] == ['W NOTION', *expected]
 
 
 def test_empty_message_returns_none() -> None:
