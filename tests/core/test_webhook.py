@@ -1155,6 +1155,7 @@ def test_health_endpoint_returns_503_when_vestaboard_errored() -> None:
   _health_mod.register('weather')
   _health_mod.record_success('weather')
   _health_mod.record_error(_health_mod.VESTABOARD_TARGET, 'HTTP 500')
+  _health_mod.record_error(_health_mod.VESTABOARD_TARGET, 'HTTP 500')
 
   with patch.dict('config._config', _health_cred_config()):
     server, port = _start_test_server()
@@ -1175,6 +1176,7 @@ def test_health_endpoint_returns_503_when_unhealthy() -> None:
   _health_mod.reset()
   _health_mod.init()
   _health_mod.register('bart')
+  _health_mod.record_error('bart', 'API down')
   _health_mod.record_error('bart', 'API down')
 
   with patch.dict('config._config', _health_cred_config()):
@@ -1275,6 +1277,7 @@ def test_head_health_returns_503_when_unhealthy() -> None:
   _health_mod.reset()
   _health_mod.init()
   _health_mod.register('bart')
+  _health_mod.record_error('bart', 'API down')
   _health_mod.record_error('bart', 'API down')
 
   with patch.dict('config._config', _health_cred_config()):

@@ -5,6 +5,7 @@ import logging
 import threading
 import time
 from pathlib import Path
+from typing import Callable
 from unittest.mock import patch
 
 import pytest
@@ -64,6 +65,7 @@ def test_record_expected_empty() -> None:
 
 def test_record_error() -> None:
   _mod.register('bart')
+  _mod.record_error('bart', 'API 500')
   _mod.record_error('bart', 'API 503')
   detail = _mod.get_summary()['integrations']['bart']
   assert detail['status'] == 'error'
@@ -120,11 +122,59 @@ def test_status_error_all_errors() -> None:
   assert _mod.get_summary()['integrations']['bart']['status'] == 'error'
 
 
-def test_status_error_single_error() -> None:
-  """A single error (100% error rate) → error."""
+def test_status_unknown_when_the_only_run_failed() -> None:
+  """One failed run says too little to call it an outage."""
   _mod.register('bart')
   _mod.record_error('bart', 'fail')
+  assert _mod.get_summary()['integrations']['bart']['status'] == 'unknown'
+  assert _mod.overall_status() == _mod.Status.HEALTHY
+  _mod.record_error('bart', 'fail')
   assert _mod.get_summary()['integrations']['bart']['status'] == 'error'
+
+
+def test_one_failure_does_not_degrade_a_rarely_run_integration() -> None:
+  """YouTube runs twice a day, so one 503 made it 1 of 2 and /health a 503."""
+  _mod.register('youtube')
+  _mod.record_success('youtube')
+  _mod.record_error('youtube', 'no RSS feeds could be read')
+  assert _mod.get_summary()['integrations']['youtube']['status'] == 'healthy'
+  _mod.record_error('youtube', 'no RSS feeds could be read')
+  assert _mod.get_summary()['integrations']['youtube']['status'] == 'degraded'
+
+
+def test_three_good_runs_in_a_row_recover() -> None:
+  """An hourly integration used to stay degraded for 14 hours after recovering."""
+  _mod.register('weather')
+  for _ in range(12):
+    _mod.record_error('weather', 'fail')
+  _mod.record_success('weather')
+  _mod.record_expected_empty('weather')
+  assert _mod.get_summary()['integrations']['weather']['status'] == 'degraded'
+  _mod.record_success('weather')
+  assert _mod.get_summary()['integrations']['weather']['status'] == 'healthy'
+
+
+def test_locked_events_do_not_count_toward_recovery() -> None:
+  _mod.record_success(_mod.VESTABOARD_TARGET)
+  for _ in range(3):
+    _mod.record_error(_mod.VESTABOARD_TARGET, 'boom')
+  for _ in range(5):
+    _mod.record_locked(_mod.VESTABOARD_TARGET)
+  assert _mod.get_summary()['vestaboard']['status'] == 'degraded'
+
+
+@pytest.mark.parametrize('recover', [_mod.record_success, _mod.record_expected_empty])
+def test_rejected_credential_is_an_error_until_something_works(recover: Callable[[str], None]) -> None:
+  """A good history must not hide a rejected key, or a single failure excuse it."""
+  _mod.register('discogs')
+  for _ in range(19):
+    _mod.record_success('discogs')
+  _mod.record_error('discogs', 'credential rejected', credential_rejected=True)
+  assert _mod.get_summary()['integrations']['discogs']['status'] == 'error'
+  _mod.record_error('discogs', 'timeout')
+  assert _mod.get_summary()['integrations']['discogs']['status'] == 'error'
+  recover('discogs')
+  assert _mod.get_summary()['integrations']['discogs']['status'] == 'healthy'
 
 
 def test_status_error_errors_and_expected_empty_only() -> None:
@@ -203,11 +253,12 @@ def test_overall_healthy_with_unknown() -> None:
 
 
 def test_overall_degraded_below_threshold() -> None:
-  """50% success rate on bart → degraded overall."""
+  """33% success rate on bart → degraded overall."""
   _mod.register('weather')
   _mod.register('bart')
   _mod.record_success('weather')
   _mod.record_success('bart')
+  _mod.record_error('bart', 'fail')
   _mod.record_error('bart', 'fail')
   assert _mod.overall_status() == _mod.Status.DEGRADED
 
@@ -216,6 +267,7 @@ def test_overall_unhealthy_any_error() -> None:
   _mod.register('weather')
   _mod.register('bart')
   _mod.record_success('weather')
+  _mod.record_error('bart', 'fail')
   _mod.record_error('bart', 'fail')
   assert _mod.overall_status() == _mod.Status.ERROR
 
@@ -331,6 +383,7 @@ def test_vestaboard_errored_drives_rollup() -> None:
   _mod.register('weather')
   _mod.record_success('weather')
   _mod.record_error(_mod.VESTABOARD_TARGET, 'HTTP 500')
+  _mod.record_error(_mod.VESTABOARD_TARGET, 'HTTP 500')
   summary = _mod.get_summary()
   assert summary['status'] == 'error'
   assert summary['vestaboard']['status'] == 'error'
@@ -404,7 +457,8 @@ def test_log_summary(caplog: pytest.LogCaptureFixture) -> None:
   with caplog.at_level('INFO', logger='health'):
     _mod._log_summary()
   assert 'Health:' in caplog.text
-  assert 'bart' in caplog.text
+  assert 'unknown: bart' in caplog.text
+  assert 'only run failed: "timeout"' in caplog.text
 
 
 def test_periodic_log_tick_survives_summary_failure(caplog: pytest.LogCaptureFixture) -> None:
@@ -657,6 +711,7 @@ def test_error_still_outranks_overdue() -> None:
   _mod._started_at = time.time() - 3600
   _mod.register('ynab')
   _mod.record_error('ynab', 'boom')
+  _mod.record_error('ynab', 'boom')
 
   assert _mod.overall_status() == _mod.Status.ERROR
 
@@ -703,6 +758,7 @@ def test_startup_fault_is_reported_once_after_confirmation(monkeypatch: pytest.M
   _mod.init()
   _mod.register('bart')
   _mod.record_error('bart', 'boom')
+  _mod.record_error('bart', 'boom')
 
   with patch('healthalert.notify_status_change') as notify:
     now = time.time()
@@ -735,6 +791,7 @@ def test_sustained_change_is_reported(monkeypatch: pytest.MonkeyPatch) -> None:
   assert _mod.check_status_transition(now) is None  # baseline: healthy
 
   _mod.record_error('bart', 'boom')
+  _mod.record_error('bart', 'boom')
   with patch('healthalert.notify_status_change') as notify:
     assert _mod.check_status_transition(now + 1) is None, 'first sighting starts the clock'
     assert not notify.called
@@ -743,7 +800,7 @@ def test_sustained_change_is_reported(monkeypatch: pytest.MonkeyPatch) -> None:
     assert not notify.called
 
     result = _mod.check_status_transition(now + 120)
-    # One success then one error is a 50% rate — degraded, not error.
+    # One success then two errors is a 33% rate — degraded, not error.
     assert result == ('healthy', 'degraded')
     assert notify.called
 
@@ -775,6 +832,7 @@ def test_recovery_is_reported_too(monkeypatch: pytest.MonkeyPatch) -> None:
   _mod.init()
   _mod.register('bart')
   _mod.record_error('bart', 'boom')
+  _mod.record_error('bart', 'boom')
 
   now = time.time()
   _mod.check_status_transition(now - 1)
@@ -801,6 +859,7 @@ def test_transition_is_logged_even_when_no_endpoint_is_configured(
 
   now = time.time()
   _mod.check_status_transition(now)
+  _mod.record_error('bart', 'boom')
   _mod.record_error('bart', 'boom')
 
   with caplog.at_level(logging.INFO, logger='health'):

@@ -66,7 +66,7 @@ def _patch_config(monkeypatch: pytest.MonkeyPatch) -> None:
 @pytest.mark.integration
 @pytest.mark.require_env('GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'GOOGLE_REFRESH_TOKEN')
 def test_get_variables_live(require_env: None, monkeypatch: pytest.MonkeyPatch) -> None:
-  """get_variables() returns valid vars or raises DataUnavailable — both are correct."""
+  """get_variables() returns valid vars, or says that nothing is live. A failure must fail."""
   _patch_config(monkeypatch)
   youtube._sub_cache = None
   youtube._vars_cache = None
@@ -80,8 +80,9 @@ def test_get_variables_live(require_env: None, monkeypatch: pytest.MonkeyPatch) 
       assert len(result[key][0]) == 1
       assert isinstance(result[key][0][0], str)
       assert result[key][0][0] == result[key][0][0].upper()
-  except IntegrationDataUnavailableError:
-    pass  # nothing live — valid outcome
+  except IntegrationDataUnavailableError as e:
+    # Feeds that can't be read raise this too, with expected=False.
+    assert e.expected, str(e)
   finally:
     youtube._sub_cache = None
     youtube._vars_cache = None

@@ -156,7 +156,7 @@ def test_fetch_rss_handles_malformed_xml() -> None:
   resp = MagicMock()
   resp.status_code = 200
   resp.text = '<not valid xml'
-  with patch('integrations.youtube.fetch_with_retry', return_value=resp):
+  with patch('integrations.youtube.fetch_with_retry', return_value=resp), patch('time.sleep'):
     with pytest.raises(IntegrationDataUnavailableError) as exc:
       youtube._fetch_rss_video_ids(['UC_ch1'])
   assert not exc.value.expected
@@ -426,11 +426,11 @@ def test_failed_rss_batch_stops_early_and_reports_failure() -> None:
     with pytest.raises(IntegrationDataUnavailableError) as exc:
       youtube.get_variables()
     assert not exc.value.expected
-    assert fetch.call_count == 3
+    assert fetch.call_count == 9  # three tries of three feeds
     assert fetch.call_args.kwargs['retries'] == 1
     youtube._vars_cache = youtube.CacheEntry({'channel': [['CACHED']]})
     assert youtube.get_variables() == youtube._vars_cache.value
-    assert fetch.call_args_list[3].kwargs['params']['channel_id'] == '3'
+    assert fetch.call_args_list[9].kwargs['params']['channel_id'] == '9'
 
 
 def test_rss_deadline_limits_request_and_preserves_partial_results() -> None:
@@ -444,3 +444,37 @@ def test_rss_deadline_limits_request_and_preserves_partial_results() -> None:
     assert fetch.call_count == 2
     assert fetch.call_args.kwargs['timeout'] == 0.75
     assert youtube._rss_cursor == 2
+
+
+def test_rss_retries_after_a_burst_of_errors() -> None:
+  """Three quick 503s took under a second and failed the whole run."""
+  bad = MagicMock(status_code=503)
+  good = MagicMock(status_code=200, text=_RSS_XML)
+  with (
+    patch.object(youtube, 'fetch_with_retry', side_effect=[bad, bad, bad, good, good, good, good]),
+    patch('time.sleep') as sleep,
+  ):
+    assert youtube._fetch_rss_video_ids(['a', 'b', 'c', 'd']) == ['vid_001', 'vid_002']
+  assert [c.args[0] for c in sleep.call_args_list].count(5.0) == 1
+
+
+def test_rss_does_not_retry_past_the_budget() -> None:
+  """Slow failures use up the budget, so the board isn't held up any longer."""
+  clock = [0.0]
+
+  def timeout(*args: Any, **kwargs: Any) -> None:
+    clock[0] += kwargs['timeout']
+    raise requests.Timeout
+
+  def sleep(seconds: float) -> None:
+    clock[0] += seconds
+
+  with (
+    patch.object(youtube, 'fetch_with_retry', side_effect=timeout) as fetch,
+    patch('time.monotonic', side_effect=lambda: clock[0]),
+    patch('time.sleep', side_effect=sleep),
+    pytest.raises(IntegrationDataUnavailableError),
+  ):
+    youtube._fetch_rss_video_ids([str(i) for i in range(10)])
+  assert fetch.call_count == 3
+  assert clock[0] <= youtube._RSS_BUDGET

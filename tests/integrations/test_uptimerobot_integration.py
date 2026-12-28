@@ -23,8 +23,9 @@ def test_get_variables(require_env: None, monkeypatch: pytest.MonkeyPatch) -> No
 
   try:
     result = uptimerobot.get_variables()
-  except IntegrationDataUnavailableError:
-    # All monitors up — expected in normal operation.
+  except IntegrationDataUnavailableError as e:
+    # All monitors up — expected in normal operation. A failed fetch isn't.
+    assert e.expected, str(e)
     return
   finally:
     uptimerobot._cache = None
