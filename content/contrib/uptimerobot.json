@@ -3,7 +3,7 @@
     "status": {
       "schedule": {
         "cron": "*/5 * * * *",
-        "hold": 300,
+        "hold": 120,
         "timeout": 120,
         "refresh_interval": 60
       },

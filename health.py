@@ -62,6 +62,11 @@ _PURGE_SECONDS = _PURGE_DAYS * 86400
 # Status is HEALTHY when the non-error rate meets or exceeds this threshold.
 _SUCCESS_RATE_THRESHOLD = 0.7
 
+# This many good events in a row means the target works now, whatever came
+# before. Waiting for old errors to leave the window kept an hourly integration
+# red for 14 hours after it recovered.
+_RECOVERY_STREAK = 3
+
 # Number of recent events to keep per integration.
 _WINDOW_SIZE = 20
 
@@ -109,6 +114,10 @@ class _TargetState:
   # A stopped worker cannot recover by sending more events. This override
   # belongs to this process only, unlike its recorded failure.
   worker_stopped: bool = False
+  # The service refused our key. Waiting for a second failure would only delay
+  # the news, so this skips the single-failure allowance until something works.
+  # Process-only too: preflight checks the key again at every start.
+  credential_rejected: bool = False
 
 
 # Reserved target name for the Vestaboard send path. Registered implicitly
@@ -342,6 +351,7 @@ def record_success(name: str) -> None:
     if state is None:
       return
     ts = time.time()
+    state.credential_rejected = False
     state.events.append(HealthEvent(ts, EventType.SUCCESS))
     _append_log(name, EventType.SUCCESS, ts)
 
@@ -353,17 +363,24 @@ def record_expected_empty(name: str) -> None:
     if state is None:
       return
     ts = time.time()
+    state.credential_rejected = False
     state.events.append(HealthEvent(ts, EventType.EXPECTED_EMPTY))
     _append_log(name, EventType.EXPECTED_EMPTY, ts)
 
 
-def record_error(name: str, error: str) -> None:
-  """Record a failed call against the named target."""
+def record_error(name: str, error: str, *, credential_rejected: bool = False) -> None:
+  """Record a failed call against the named target.
+
+  Pass credential_rejected when the service refused our key, so the target
+  reports an error at once instead of after a second failure.
+  """
   with _lock:
     state = _targets.get(name)
     if state is None:
       return
     ts = time.time()
+    if credential_rejected:
+      state.credential_rejected = True
     state.events.append(HealthEvent(ts, EventType.ERROR, error))
     _append_log(name, EventType.ERROR, ts, error)
 
@@ -423,18 +440,24 @@ def _compute_status(state: _TargetState) -> Status:
 
   Uses a success-rate threshold instead of binary error detection. LOCKED
   events are excluded from the denominator so expected quiet-hours 423
-  responses do not tank status.
-  - No scored events → unknown
-  - No errors → healthy
+  responses do not tank status. In order:
+  - Display worker stopped, or credential rejected → error
+  - Stopped firing → overdue
+  - No scored events, or a single error and nothing else → unknown
+  - At most one error → healthy
+  - Last _RECOVERY_STREAK events all fine → healthy
   - All errors → error
   - Non-error rate ≥ _SUCCESS_RATE_THRESHOLD → healthy
   - Below threshold → degraded
+
+  One error never counts on its own. A twice-daily integration has so few
+  events that a single 503 put it at 50%, and /health stayed red for days.
   """
   # Overdue outranks the event-based statuses: an integration that stopped
   # firing hours ago is not "healthy" just because its last few recorded events
   # succeeded. This also covers the case the issue was scoped to (never fired
   # at all), since registered_at is the reference until the first event.
-  if state.worker_stopped:
+  if state.worker_stopped or state.credential_rejected:
     return Status.ERROR
   if _is_overdue(state, time.time()):
     return Status.OVERDUE
@@ -444,7 +467,9 @@ def _compute_status(state: _TargetState) -> Status:
     return Status.UNKNOWN
   errors = sum(1 for e in scored if e.event_type == EventType.ERROR)
   total = len(scored)
-  if errors == 0:
+  if errors <= 1:
+    return Status.UNKNOWN if errors == total else Status.HEALTHY
+  if all(e.event_type != EventType.ERROR for e in scored[-_RECOVERY_STREAK:]):
     return Status.HEALTHY
   if errors == total:
     return Status.ERROR
@@ -578,7 +603,9 @@ def _log_summary() -> None:
         problems.append(f'  overdue: {name}')
       elif s == Status.UNKNOWN:
         age_min = round((time.time() - state.registered_at) / 60)
-        problems.append(f'  unknown: {name} (registered {age_min}m ago, no events yet)')
+        failed = next((e for e in state.events if e.event_type == EventType.ERROR), None)
+        reason = f'only run failed: "{failed.error_message}"' if failed else 'no events yet'
+        problems.append(f'  unknown: {name} (registered {age_min}m ago, {reason})')
 
   total_count = sum(counts.values())
   parts = [f'{v} {k}' for k, v in counts.items()]

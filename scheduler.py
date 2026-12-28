@@ -1971,7 +1971,7 @@ def _run_preflight(loaded_integrations: set[str]) -> None:
       # alerting picks it up. Startup deliberately continues: one expired token
       # should not take the board down. (#503)
       logger.error('%s', _http.redact(str(e)))
-      _health_mod.record_error(name, _http.redact(str(e)))
+      _health_mod.record_error(name, _http.redact(str(e)), credential_rejected=True)
     except Exception as e:  # noqa: BLE001
       # Anything else — a 500, a timeout, DNS at boot — is not an expired
       # token. Logged, but not recorded, so /health keeps meaning "your

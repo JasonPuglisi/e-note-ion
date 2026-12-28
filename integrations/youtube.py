@@ -41,6 +41,9 @@ _VARS_CACHE_TTL = 3600  # 1 hour
 
 _RSS_BUDGET = 30.0
 _RSS_FAILURE_LIMIT = 3
+# YouTube sometimes answers every feed with a 503 for a moment. Three of those
+# take under a second, so wait before deciding that the whole run failed.
+_RSS_RETRY_DELAYS = (5.0, 10.0)
 # Resume at the first unvisited subscription on the next poll.
 _rss_cursor = 0
 
@@ -131,14 +134,34 @@ def _fetch_rss_video_ids(channel_ids: list[str]) -> list[str]:
   Each channel has a public Atom feed at /feeds/videos.xml?channel_id=...
   Returns a deduplicated list of video IDs from recent entries.
 
-  Bound the whole batch rather than retrying every failing subscription.
+  Bound the whole batch rather than retrying every failing subscription. If
+  nothing could be read, try again after a pause while _RSS_BUDGET allows.
   """
-  global _rss_cursor
   if not channel_ids:
     return []
+  deadline = time.monotonic() + _RSS_BUDGET
+  video_ids = _poll_rss_feeds(channel_ids, deadline)
+  for delay in _RSS_RETRY_DELAYS:
+    if video_ids is not None or deadline - time.monotonic() <= delay:
+      break
+    logger.debug('YouTube: no RSS feeds could be read — retrying in %.0fs', delay)
+    time.sleep(delay)
+    video_ids = _poll_rss_feeds(channel_ids, deadline)
+
+  if video_ids is None:
+    raise IntegrationDataUnavailableError('YouTube: no RSS feeds could be read')
+  logger.debug('YouTube: found %d video IDs from RSS feeds', len(video_ids))
+  return video_ids
+
+
+def _poll_rss_feeds(channel_ids: list[str], deadline: float) -> list[str] | None:
+  """Read each feed once, or return None if none of them could be read.
+
+  Stops at the deadline, or after _RSS_FAILURE_LIMIT failures in a row.
+  """
+  global _rss_cursor
   video_ids: list[str] = []
   seen: set[str] = set()
-  deadline = time.monotonic() + _RSS_BUDGET
   successes = failures = 0
 
   for i in range(len(channel_ids)):
@@ -179,10 +202,7 @@ def _fetch_rss_video_ids(channel_ids: list[str]) -> list[str]:
         seen.add(vid_el.text)
         video_ids.append(vid_el.text)
 
-  if successes == 0:
-    raise IntegrationDataUnavailableError('YouTube: no RSS feeds could be read')
-  logger.debug('YouTube: found %d video IDs from RSS feeds', len(video_ids))
-  return video_ids
+  return video_ids if successes else None
 
 
 # --- Live stream detection ---

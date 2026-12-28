@@ -47,8 +47,8 @@ def test_ics_mode_real_feed(require_env: None, monkeypatch: pytest.MonkeyPatch) 
     assert lines, 'events list is empty'
     for line in lines:
       assert isinstance(line, str) and line.strip(), f'empty line in events: {lines!r}'
-  except IntegrationDataUnavailableError:
-    pass  # no events today — valid outcome
+  except IntegrationDataUnavailableError as e:
+    assert e.expected, str(e)  # no events today — valid outcome
 
 
 @pytest.mark.integration
@@ -75,8 +75,8 @@ def test_caldav_mode_real_icloud(require_env: None, monkeypatch: pytest.MonkeyPa
     assert lines, 'events list is empty'
     for line in lines:
       assert isinstance(line, str) and line.strip(), f'empty line in events: {lines!r}'
-  except IntegrationDataUnavailableError:
-    pass  # no events today — valid outcome
+  except IntegrationDataUnavailableError as e:
+    assert e.expected, str(e)  # no events today — valid outcome
 
 
 @pytest.mark.integration

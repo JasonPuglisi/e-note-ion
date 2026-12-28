@@ -42,13 +42,15 @@ Paused monitors are ignored.
 
 | Template | Runs | Hold | Timeout | Priority | Public mode |
 |---|---|---|---|---|---|
-| `status` | Every 5 minutes (`*/5 * * * *`) | 300 s | 120 s | 8 | Hidden |
+| `status` | Every 5 minutes (`*/5 * * * *`) | 120 s | 120 s | 8 | Hidden |
 
 The alert refreshes every 60 s while showing. Change any of these with a
 [schedule override](../README.md#schedule-overrides).
 
-During an outage, the alert has the board most of the time. After it recovers,
-the card stays until its hold ends and something else shows.
+During an outage, the alert shows for 2 minutes of every 5, or longer if nothing
+else is waiting. Other content gets the rest, so an integration that `/health`
+reported can run again and clear its own alert. After it recovers, the card stays
+until its hold ends and something else shows.
 
 ## Keeping data current
 

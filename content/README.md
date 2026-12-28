@@ -303,7 +303,7 @@ Avoid adding overnight templates unless something has to be ready by 07:00.
 | webhook only | `plex` (3 templates) | Entertainment | 8 | 14400 / 60 s | 30 s | Private; now playing and paused stay up until the next Plex event or the hold limit; interrupts on state change |
 | webhook only | `message.notification` | Social | 8 | 120 s | 600 s | Private; replaces a hold below priority 8 after `min_hold`; waits for the rest |
 | webhook only | `notion.notification` | Social | 7 | 120 s | 120 s | Private; queues normally |
-| `*/5` daily | `uptimerobot.status` | Logistics | 8 | 300 s | 120 s | Private; refresh 60 s; no-op when all monitors up |
+| `*/5` daily | `uptimerobot.status` | Logistics | 8 | 120 s | 120 s | Private; refresh 60 s; no-op when all monitors up; the short hold leaves the board free for other templates during an outage |
 
 "Private" means it's hidden in public mode. "No-op" and "skipped" both mean
 nothing shows.

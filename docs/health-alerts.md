@@ -77,12 +77,14 @@ Each status comes from the last 20 events:
 
 | Status | Meaning |
 |---|---|
-| `healthy` | At least 70% worked |
-| `degraded` | Some worked, but fewer than 70% |
+| `healthy` | At least 70% worked, only one failed, or the last 3 all worked |
+| `degraded` | Two or more failed, and fewer than 70% worked |
 | `overdue` | Its schedule hasn't fired for twice its longest normal gap |
-| `error` | They all failed |
-| `unknown` | Nothing has been recorded yet |
+| `error` | They all failed, at least twice, or a key was rejected at startup |
+| `unknown` | Nothing has been recorded yet, or the only run so far failed |
 
+- **One failure doesn't count,** so a brief problem at a service isn't an outage.
+  Something that runs once a day and is really broken shows up on its second try.
 - **Having nothing to show counts as working,** such as no events today or
   nothing playing. It's recorded as `last_expected_empty`.
 - **A locked board isn't a failure.** Vestaboard answers `423` during its own
@@ -92,8 +94,9 @@ Each status comes from the last 20 events:
   and for anything that only gets webhooks, which can't be `overdue`.
 
 At startup, the app checks the keys for BART, Discogs, Parcel, UptimeRobot and
-YNAB, if their content is loaded. It also checks TMDb whenever its key is set. A rejected key (`401` or `403`) shows as an
-error right away, and the app keeps running.
+YNAB, if their content is loaded. It also checks TMDb whenever its key is set. A
+rejected key (`401` or `403`) shows as an `error` right away, even after a good
+history, until that integration works again. The app keeps running.
 
 ### History
 
